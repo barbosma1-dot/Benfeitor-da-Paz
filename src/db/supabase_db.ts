@@ -1,0 +1,808 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { 
+  Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, 
+  MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
+  CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
+  StatusNotificacao, StatusEnvio
+} from '../types.js';
+
+// Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
+// Isso preserva perfeitamente as chaves estrangeiras ao semear a base Supabase.
+export function toUuid(id: string): string {
+  if (!id) return id;
+  if (id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
+    return id;
+  }
+  
+  // Algoritmo simples de hash FNV-1a para obter um valor numérico determinístico
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h1 ^= id.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  let h2 = 0x12345678;
+  for (let i = 0; i < id.length; i++) {
+    h2 ^= id.charCodeAt(i) * 31;
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  const hex3 = (Math.abs(h1 + h2) >>> 0).toString(16).padStart(8, '0');
+  const hex4 = (Math.abs(h1 - h2) >>> 0).toString(16).padStart(8, '0');
+  
+  const fullHex = (hex1 + hex2 + hex3 + hex4).slice(0, 32);
+  return `${fullHex.slice(0, 8)}-${fullHex.slice(8, 12)}-${fullHex.slice(12, 16)}-${fullHex.slice(16, 20)}-${fullHex.slice(20)}`;
+}
+
+export class SupabaseDB {
+  private client: SupabaseClient;
+
+  constructor(url: string, serviceKey: string) {
+    this.client = createClient(url, serviceKey, {
+      auth: {
+        persistSession: false
+      }
+    });
+  }
+
+  // Semeia a base Supabase se estiver vazia
+  public async ensureSeeded(localSchema: any) {
+    try {
+      const { data, error } = await this.client.from('benfeitores').select('id').limit(1);
+      if (error) {
+        console.warn('Erro ao conectar ou ler tabela "benfeitores" no Supabase:', error.message);
+        console.warn('Certifique-se de executar o script SQL no editor do Supabase primeiro!');
+        return;
+      }
+      
+      if (!data || data.length === 0) {
+        console.log('--- SUPABASE SEM DADOS. INICIANDO SEMEADURA AUTOMÁTICA ---');
+        await this.seedFromLocal(localSchema);
+      } else {
+        console.log('[Supabase] Banco já possui registros. Ignorando semeadura.');
+      }
+    } catch (e) {
+      console.error('Falha ao verificar semeadura no Supabase:', e);
+    }
+  }
+
+  private async seedFromLocal(local: any) {
+    try {
+      console.log('1. Semeando tipos_benfeitoria...');
+      const tipos = (local.tipos_benfeitoria || []).map((t: any) => ({
+        id: toUuid(t.id),
+        nome: t.nome
+      }));
+      await this.client.from('tipos_benfeitoria').upsert(tipos);
+
+      console.log('2. Semeando mensagens_padrao...');
+      const mensagens = (local.mensagens_padrao || []).map((m: any) => ({
+        id: toUuid(m.id),
+        tipo: m.tipo,
+        titulo: m.titulo,
+        corpo: m.corpo,
+        ativo: m.ativo
+      }));
+      await this.client.from('mensagens_padrao').upsert(mensagens);
+
+      console.log('3. Semeando campanhas_promocao...');
+      const campanhas = (local.campanhas_promocao || []).map((c: any) => ({
+        id: toUuid(c.id),
+        nome: c.nome,
+        canal: c.canal,
+        data_inicio: c.data_inicio,
+        data_fim: c.data_fim
+      }));
+      await this.client.from('campanhas_promocao').upsert(campanhas);
+
+      console.log('4. Semeando benfeitores...');
+      const benfeitores = (local.benfeitores || []).map((b: any) => ({
+        id: toUuid(b.id),
+        nome: b.nome,
+        foto_url: b.foto_url,
+        telefone: b.telefone,
+        email: b.email,
+        endereco: b.endereco,
+        data_nascimento: b.data_nascimento || null,
+        data_cadastro: b.data_cadastro,
+        status: b.status,
+        origem: b.origem
+      }));
+      await this.client.from('benfeitores').upsert(benfeitores);
+
+      console.log('5. Semeando benfeitorias...');
+      const benfeitorias = (local.benfeitorias || []).map((d: any) => ({
+        id: toUuid(d.id),
+        benfeitor_id: toUuid(d.benfeitor_id),
+        tipo_id: toUuid(d.tipo_id),
+        valor: d.valor !== undefined ? d.valor : null,
+        descricao: d.descricao,
+        data: d.data
+      }));
+      await this.client.from('benfeitorias').upsert(benfeitorias);
+
+      console.log('6. Semeando interacoes...');
+      const interacoes = (local.interacoes || []).map((i: any) => ({
+        id: toUuid(i.id),
+        benfeitor_id: toUuid(i.benfeitor_id),
+        data: i.data,
+        canal: i.canal,
+        resumo: i.resumo,
+        transcricao_completa: i.transcricao_completa,
+        audio_url: i.audio_url
+      }));
+      await this.client.from('interacoes').upsert(interacoes);
+
+      console.log('7. Semeando oracoes...');
+      const oracoes = (local.oracoes || []).map((o: any) => ({
+        id: toUuid(o.id),
+        benfeitor_id: toUuid(o.benfeitor_id),
+        conteudo: o.conteudo,
+        data: o.data
+      }));
+      await this.client.from('oracoes').upsert(oracoes);
+
+      console.log('8. Semeando membros_obra...');
+      const membros = (local.membros_obra || []).map((m: any) => ({
+        id: toUuid(m.id),
+        nome: m.nome,
+        ref_externo_id: m.ref_externo_id,
+        telefone: m.telefone,
+        email: m.email,
+        data_sincronizacao: m.data_sincronizacao
+      }));
+      await this.client.from('membros_obra').upsert(membros);
+
+      console.log('9. Semeando campanha_conversoes...');
+      const conversoes = (local.campanha_conversoes || []).map((cv: any) => ({
+        id: toUuid(cv.id),
+        campanha_id: toUuid(cv.campanha_id),
+        benfeitor_id: toUuid(cv.benfeitor_id),
+        data: cv.data
+      }));
+      await this.client.from('campanha_conversoes').upsert(conversoes);
+
+      console.log('10. Semeando notificacoes_pendentes...');
+      const notificacoes = (local.notificacoes_pendentes || []).map((n: any) => ({
+        id: toUuid(n.id),
+        benfeitor_id: n.benfeitor_id ? toUuid(n.benfeitor_id) : null,
+        membro_id: n.membro_id ? toUuid(n.membro_id) : null,
+        tipo: n.tipo,
+        data_gatilho: n.data_gatilho,
+        status: n.status
+      }));
+      await this.client.from('notificacoes_pendentes').upsert(notificacoes);
+
+      console.log('--- SUPABASE SEMEADO COM SUCESSO ---');
+    } catch (err: any) {
+      console.error('Erro crítico na semeadura do Supabase:', err.message || err);
+    }
+  }
+
+  // === AUXILIAR DE GETTERS ===
+  public async getBenfeitores(): Promise<Benfeitor[]> {
+    const { data, error } = await this.client.from('benfeitores').select('*').order('nome', { ascending: true });
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getTipos(): Promise<TipoBenfeitoria[]> {
+    const { data, error } = await this.client.from('tipos_benfeitoria').select('*').order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getBenfeitorias(): Promise<Benfeitoria[]> {
+    const { data, error } = await this.client.from('benfeitorias').select('*').order('data', { ascending: false });
+    if (error) throw error;
+    // Garante conversão numérica correta para o frontend
+    return (data || []).map(b => ({
+      ...b,
+      valor: b.valor !== null ? Number(b.valor) : undefined
+    }));
+  }
+
+  public async getInteracoes(): Promise<Interacao[]> {
+    const { data, error } = await this.client.from('interacoes').select('*').order('data', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getOracoes(): Promise<Oracao[]> {
+    const { data, error } = await this.client.from('oracoes').select('*').order('data', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getMensagens(): Promise<MensagemPadrao[]> {
+    const { data, error } = await this.client.from('mensagens_padrao').select('*').order('titulo');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getMembros(): Promise<MembroObra[]> {
+    const { data, error } = await this.client.from('membros_obra').select('*').order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getNotificacoes(): Promise<NotificacaoPendente[]> {
+    const { data, error } = await this.client.from('notificacoes_pendentes').select('*').order('data_gatilho', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getEnvios(): Promise<EnvioMensal[]> {
+    const { data, error } = await this.client.from('envios_mensais').select('*').order('data_envio', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getCampanhas(): Promise<CampanhaPromocao[]> {
+    const { data, error } = await this.client.from('campanhas_promocao').select('*').order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getConversoes(): Promise<CampanhaConversao[]> {
+    const { data, error } = await this.client.from('campanha_conversoes').select('*');
+    if (error) throw error;
+    return data || [];
+  }
+
+  // === BENFEITORES CRUD ===
+  public async createBenfeitor(b: Omit<Benfeitor, 'id' | 'data_cadastro'>): Promise<Benfeitor> {
+    const { data, error } = await this.client.from('benfeitores').insert([{
+      nome: b.nome,
+      foto_url: b.foto_url || null,
+      telefone: b.telefone || null,
+      email: b.email || null,
+      endereco: b.endereco || null,
+      data_nascimento: b.data_nascimento || null,
+      status: b.status || 'ativo',
+      origem: b.origem || null,
+      data_cadastro: new Date().toISOString()
+    }]).select().single();
+
+    if (error) throw error;
+    // Dispara a rotina de gerar aniversariantes após adicionar
+    await this.gerarNotificacoesAniversario();
+    return data;
+  }
+
+  public async updateBenfeitor(id: string, updates: Partial<Benfeitor>): Promise<Benfeitor> {
+    const cleanUpdates = { ...updates };
+    delete cleanUpdates.id;
+    delete cleanUpdates.data_cadastro;
+
+    const { data, error } = await this.client
+      .from('benfeitores')
+      .update(cleanUpdates)
+      .eq('id', toUuid(id))
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteBenfeitor(id: string): Promise<void> {
+    const { error } = await this.client
+      .from('benfeitores')
+      .delete()
+      .eq('id', toUuid(id));
+
+    if (error) throw error;
+  }
+
+  // === BENFEITORIAS CRUD ===
+  public async createBenfeitoria(d: Omit<Benfeitoria, 'id'>): Promise<Benfeitoria> {
+    const { data, error } = await this.client.from('benfeitorias').insert([{
+      benfeitor_id: toUuid(d.benfeitor_id),
+      tipo_id: toUuid(d.tipo_id),
+      valor: d.valor !== undefined ? d.valor : null,
+      descricao: d.descricao || null,
+      data: d.data
+    }]).select().single();
+
+    if (error) throw error;
+    return {
+      ...data,
+      valor: data.valor !== null ? Number(data.valor) : undefined
+    };
+  }
+
+  public async deleteBenfeitoria(id: string): Promise<void> {
+    const { error } = await this.client
+      .from('benfeitorias')
+      .delete()
+      .eq('id', toUuid(id));
+
+    if (error) throw error;
+  }
+
+  // === INTERACOES CRUD ===
+  public async createInteracao(i: Omit<Interacao, 'id' | 'data'>): Promise<Interacao> {
+    const { data, error } = await this.client.from('interacoes').insert([{
+      benfeitor_id: toUuid(i.benfeitor_id),
+      canal: i.canal,
+      resumo: i.resumo,
+      transcricao_completa: i.transcricao_completa || null,
+      audio_url: i.audio_url || null,
+      data: new Date().toISOString()
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateInteracao(id: string, updates: Partial<Interacao>): Promise<Interacao> {
+    const cleanUpdates = { ...updates };
+    delete cleanUpdates.id;
+
+    const { data, error } = await this.client
+      .from('interacoes')
+      .update(cleanUpdates)
+      .eq('id', toUuid(id))
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  // === ORACÕES CRUD ===
+  public async createOracao(o: Omit<Oracao, 'id'>): Promise<Oracao> {
+    const { data, error } = await this.client.from('oracoes').insert([{
+      benfeitor_id: toUuid(o.benfeitor_id),
+      conteudo: o.conteudo,
+      data: o.data
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteOracao(id: string): Promise<void> {
+    const { error } = await this.client
+      .from('oracoes')
+      .delete()
+      .eq('id', toUuid(id));
+
+    if (error) throw error;
+  }
+
+  // === MENSAGENS PADRÃO CRUD ===
+  public async createMensagem(m: Omit<MensagemPadrao, 'id'>): Promise<MensagemPadrao> {
+    const { data, error } = await this.client.from('mensagens_padrao').insert([{
+      tipo: m.tipo,
+      titulo: m.titulo,
+      corpo: m.corpo,
+      ativo: m.ativo ?? true
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateMensagem(id: string, updates: Partial<MensagemPadrao>): Promise<MensagemPadrao> {
+    const cleanUpdates = { ...updates };
+    delete cleanUpdates.id;
+
+    const { data, error } = await this.client
+      .from('mensagens_padrao')
+      .update(cleanUpdates)
+      .eq('id', toUuid(id))
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteMensagem(id: string): Promise<void> {
+    const { error } = await this.client
+      .from('mensagens_padrao')
+      .delete()
+      .eq('id', toUuid(id));
+
+    if (error) throw error;
+  }
+
+  // === NOTIFICAÇÕES CRUD ===
+  public async updateNotificacaoStatus(id: string, status: StatusNotificacao): Promise<NotificacaoPendente> {
+    const { data, error } = await this.client
+      .from('notificacoes_pendentes')
+      .update({ status })
+      .eq('id', toUuid(id))
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  // === MEMBROS CRUD & SYNCS ===
+  public async syncMembros(membrosExternos: Omit<MembroObra, 'id' | 'data_sincronizacao'>[]): Promise<MembroObra[]> {
+    const now = new Date().toISOString();
+    const synced: MembroObra[] = [];
+
+    for (const ext of membrosExternos) {
+      // Verificar se ref_externo_id já existe
+      const { data: existing } = await this.client
+        .from('membros_obra')
+        .select('*')
+        .eq('ref_externo_id', ext.ref_externo_id)
+        .maybeSingle();
+
+      if (existing) {
+        const { data: updated, error } = await this.client
+          .from('membros_obra')
+          .update({
+            nome: ext.nome,
+            telefone: ext.telefone || null,
+            email: ext.email || null,
+            data_sincronizacao: now
+          })
+          .eq('id', existing.id)
+          .select()
+          .single();
+
+        if (!error && updated) {
+          synced.push(updated);
+        }
+      } else {
+        const { data: inserted, error } = await this.client
+          .from('membros_obra')
+          .insert([{
+            nome: ext.nome,
+            ref_externo_id: ext.ref_externo_id,
+            telefone: ext.telefone || null,
+            email: ext.email || null,
+            data_sincronizacao: now
+          }])
+          .select()
+          .single();
+
+        if (!error && inserted) {
+          synced.push(inserted);
+        }
+      }
+    }
+    return synced;
+  }
+
+  // === ENVIOS MENSAIS ===
+  public async createEnvioMensal(e: Omit<EnvioMensal, 'id' | 'data_envio'>): Promise<EnvioMensal> {
+    const { data, error } = await this.client.from('envios_mensais').insert([{
+      membro_id: toUuid(e.membro_id),
+      mensagem_id: toUuid(e.mensagem_id),
+      status: e.status || 'enviado',
+      data_envio: new Date().toISOString()
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  // === CAMPANHAS CRUD ===
+  public async createCampanha(c: Omit<CampanhaPromocao, 'id'>): Promise<CampanhaPromocao> {
+    const { data, error } = await this.client.from('campanhas_promocao').insert([{
+      nome: c.nome,
+      canal: c.canal || null,
+      data_inicio: c.data_inicio || null,
+      data_fim: c.data_fim || null
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteCampanha(id: string): Promise<void> {
+    const { error } = await this.client
+      .from('campanhas_promocao')
+      .delete()
+      .eq('id', toUuid(id));
+
+    if (error) throw error;
+  }
+
+  public async createConversao(conv: Omit<CampanhaConversao, 'id'>): Promise<CampanhaConversao> {
+    const { data, error } = await this.client.from('campanha_conversoes').insert([{
+      campanha_id: toUuid(conv.campanha_id),
+      benfeitor_id: toUuid(conv.benfeitor_id),
+      data: conv.data
+    }]).select().single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  // === NOTIFICAÇÕES AUTOMÁTICAS DE ANIVERSÁRIO ===
+  public async gerarNotificacoesAniversario(): Promise<void> {
+    const hoje = new Date();
+    const mesHoje = hoje.getMonth() + 1;
+    const anoHoje = hoje.getFullYear();
+
+    // Pegar benfeitores ativos
+    const { data: benfeitores, error } = await this.client
+      .from('benfeitores')
+      .select('*')
+      .eq('status', 'ativo');
+
+    if (error || !benfeitores) return;
+
+    for (const b of benfeitores) {
+      if (!b.data_nascimento) continue;
+      const [bAno, bMes, bDia] = b.data_nascimento.split('-').map(Number);
+
+      if (bMes === mesHoje) {
+        // Verificar se já existe notificação de aniversário para este benfeitor neste ano/mês
+        const dataGatilhoPrefix = `${anoHoje}-${String(bMes).padStart(2, '0')}`;
+        const { data: existing } = await this.client
+          .from('notificacoes_pendentes')
+          .select('id')
+          .eq('benfeitor_id', b.id)
+          .eq('tipo', 'aniversario')
+          .like('data_gatilho', `${dataGatilhoPrefix}-%`)
+          .maybeSingle();
+
+        if (!existing) {
+          const data_gatilho = `${anoHoje}-${String(bMes).padStart(2, '0')}-${String(bDia).padStart(2, '0')}`;
+          await this.client.from('notificacoes_pendentes').insert([{
+            benfeitor_id: b.id,
+            tipo: 'aniversario',
+            data_gatilho,
+            status: 'pendente'
+          }]);
+        }
+      }
+    }
+  }
+
+  // === STATS DO DASHBOARD ===
+  public async getDashboardStats(): Promise<DashboardStats> {
+    const benfeitores = await this.getBenfeitores();
+    const benfeitorias = await this.getBenfeitorias();
+    const tipos = await this.getTipos();
+    const conversoes = await this.getConversoes();
+    const campanhas = await this.getCampanhas();
+
+    // 1. Total ativos/inativos
+    const totalAtivos = benfeitores.filter(x => x.status === 'ativo').length;
+    const totalInativos = benfeitores.filter(x => x.status === 'inativo').length;
+
+    // 2. Novos benfeitores por semestre
+    const semestreMap: Record<string, number> = {};
+    for (const b of benfeitores) {
+      const date = new Date(b.data_cadastro);
+      const ano = date.getFullYear();
+      const sem = date.getMonth() < 6 ? 'S1' : 'S2';
+      const key = `${ano}-${sem}`;
+      semestreMap[key] = (semestreMap[key] || 0) + 1;
+    }
+    const novosPorSemestre = Object.entries(semestreMap)
+      .map(([semestre, count]) => ({ semestre, count }))
+      .sort((a, b) => a.semestre.localeCompare(b.semestre));
+
+    // 3. Soma de doações em dinheiro por mês nos últimos 12 meses
+    const mesesDoacoes: Record<string, number> = {};
+    const dataLimite = new Date('2026-07-15');
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(dataLimite);
+      d.setMonth(dataLimite.getMonth() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      mesesDoacoes[key] = 0;
+    }
+
+    const tipoDinheiro = tipos.find(x => x.nome === 'Dinheiro');
+    const doacoesDinheiro = benfeitorias.filter(x => x.tipo_id === tipoDinheiro?.id && x.valor);
+
+    for (const d of doacoesDinheiro) {
+      if (!d.valor) continue;
+      const parts = d.data.split('-');
+      const key = `${parts[0]}-${parts[1]}`;
+      if (mesesDoacoes[key] !== undefined) {
+        mesesDoacoes[key] += Number(d.valor);
+      }
+    }
+
+    const doacoesPorMes = Object.entries(mesesDoacoes)
+      .map(([mes, valor]) => ({ mes, valor: Math.round(valor * 100) / 100 }))
+      .sort((a, b) => a.mes.localeCompare(b.mes));
+
+    // 4. Distribuição por tipo de benfeitoria
+    const tipoDist: Record<string, { count: number; valorTotal: number }> = {};
+    for (const t of tipos) {
+      tipoDist[t.nome] = { count: 0, valorTotal: 0 };
+    }
+
+    for (const d of benfeitorias) {
+      const t = tipos.find(x => x.id === d.tipo_id);
+      if (t) {
+        tipoDist[t.nome].count += 1;
+        if (d.valor) {
+          tipoDist[t.nome].valorTotal += Number(d.valor);
+        }
+      }
+    }
+
+    const distribuicaoTipo = Object.entries(tipoDist).map(([tipo, data]) => ({
+      tipo,
+      count: data.count,
+      valorTotal: Math.round(data.valorTotal * 100) / 100
+    }));
+
+    // 5. LTV por benfeitor
+    const ltvMap: Record<string, { nome: string; ltv: number; count: number; status: string }> = {};
+    for (const b of benfeitores) {
+      ltvMap[b.id] = { nome: b.nome, ltv: 0, count: 0, status: b.status };
+    }
+
+    for (const d of benfeitorias) {
+      if (d.valor && ltvMap[d.benfeitor_id]) {
+        ltvMap[d.benfeitor_id].ltv += Number(d.valor);
+        ltvMap[d.benfeitor_id].count += 1;
+      }
+    }
+
+    const ltvTopBenefactors = Object.entries(ltvMap)
+      .map(([id, data]) => ({
+        id,
+        nome: data.nome,
+        ltv: Math.round(data.ltv * 100) / 100,
+        count: data.count,
+        status: data.status
+      }))
+      .sort((a, b) => b.ltv - a.ltv);
+
+    // Ticket médio por benfeitor
+    const activeDonors = ltvTopBenefactors.filter(x => x.ltv > 0);
+    const sumLtv = activeDonors.reduce((sum, x) => sum + x.ltv, 0);
+    const ticketMedio = activeDonors.length ? Math.round((sumLtv / activeDonors.length) * 100) / 100 : 0;
+
+    // 6. Retorno de campanhas
+    const retornoCampanhas = campanhas.map(c => {
+      const convs = conversoes.filter(x => x.campanha_id === c.id);
+      const bConverted = convs.map(cv => {
+        const b = benfeitores.find(x => x.id === cv.benfeitor_id);
+        return {
+          id: cv.benfeitor_id,
+          nome: b ? b.nome : 'Benfeitor desconhecido',
+          data: cv.data
+        };
+      });
+
+      return {
+        id: c.id,
+        nome: c.nome,
+        conversoes: convs.length,
+        benfeitores: bConverted
+      };
+    });
+
+    // 7. Aniversariantes do mês (Julho)
+    const mesAtual = 7;
+    const aniversariantesMes = benfeitores
+      .filter(b => {
+        if (!b.data_nascimento) return false;
+        const parts = b.data_nascimento.split('-');
+        return Number(parts[1]) === mesAtual;
+      })
+      .map(b => ({
+        id: b.id,
+        nome: b.nome,
+        data_nascimento: b.data_nascimento!,
+        telefone: b.telefone
+      }));
+
+    // 8. Distribuição geográfica
+    const geoMap: Record<string, number> = {};
+    for (const b of benfeitores) {
+      let regiao = 'Não informado';
+      if (b.endereco) {
+        const parts = b.endereco.split('-');
+        if (parts.length > 1) {
+          const subparts = parts[0].split(',');
+          if (subparts.length > 1) {
+            regiao = subparts[1].trim();
+          } else {
+            regiao = parts[0].trim();
+          }
+        } else {
+          const match = b.endereco.match(/(?:-\s*)([A-Za-zÀ-ÖØ-öø-ÿ\s]+)(?:,\s*Fortaleza)/i);
+          if (match) {
+            regiao = match[1].trim();
+          } else {
+            regiao = b.endereco.slice(0, 20) + '...';
+          }
+        }
+      }
+      geoMap[regiao] = (geoMap[regiao] || 0) + 1;
+    }
+    const distribuicaoGeografica = Object.entries(geoMap)
+      .map(([regiao, count]) => ({ regiao, count }))
+      .sort((a, b) => b.count - a.count);
+
+    // 9. Taxa de retenção/churn
+    const refDate = new Date('2026-07-15');
+    const tresMesesAtras = new Date(refDate);
+    tresMesesAtras.setMonth(refDate.getMonth() - 3);
+    const seisMesesAtras = new Date(refDate);
+    seisMesesAtras.setMonth(refDate.getMonth() - 6);
+
+    const ativos = benfeitores.filter(x => x.status === 'ativo');
+    let ativosComDoacaoRecente3Meses = 0;
+    let ativosComDoacaoRecente6Meses = 0;
+
+    for (const b of ativos) {
+      const doacoesB = benfeitorias.filter(x => x.benfeitor_id === b.id && x.tipo_id === tipoDinheiro?.id && x.valor);
+      const datas = doacoesB.map(x => new Date(x.data));
+      if (datas.length > 0) {
+        const ultimaDoacao = new Date(Math.max(...datas.map(d => d.getTime())));
+        if (ultimaDoacao >= tresMesesAtras) {
+          ativosComDoacaoRecente3Meses++;
+        }
+        if (ultimaDoacao >= seisMesesAtras) {
+          ativosComDoacaoRecente6Meses++;
+        }
+      }
+    }
+
+    const totalAtivosCount = ativos.length;
+    const taxaRetencao3m = totalAtivosCount ? Math.round((ativosComDoacaoRecente3Meses / totalAtivosCount) * 100) : 0;
+    const taxaRetencao6m = totalAtivosCount ? Math.round((ativosComDoacaoRecente6Meses / totalAtivosCount) * 100) : 0;
+
+    const taxaRetencao = {
+      ativosComDoacaoRecente3Meses,
+      ativosSemDoacaoRecente3Meses: totalAtivosCount - ativosComDoacaoRecente3Meses,
+      ativosComDoacaoRecente6Meses,
+      ativosSemDoacaoRecente6Meses: totalAtivosCount - ativosComDoacaoRecente6Meses,
+      taxaRetencao3m,
+      taxaRetencao6m
+    };
+
+    // 10. Fila de reengajamento
+    const filaReengajamento = ativos.map(b => {
+      const doacoesB = benfeitorias.filter(x => x.benfeitor_id === b.id && x.tipo_id === tipoDinheiro?.id && x.valor);
+      const datas = doacoesB.map(x => new Date(x.data));
+      
+      let dataUltimaDoacao: string | null = null;
+      let diasSemDoacao = 999;
+
+      if (datas.length > 0) {
+        const maxTime = Math.max(...datas.map(d => d.getTime()));
+        const ultimaDoacao = new Date(maxTime);
+        dataUltimaDoacao = ultimaDoacao.toISOString().split('T')[0];
+        
+        const diffTime = Math.abs(refDate.getTime() - ultimaDoacao.getTime());
+        diasSemDoacao = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      }
+
+      return {
+        id: b.id,
+        nome: b.nome,
+        telefone: b.telefone,
+        diasSemDoacao,
+        dataUltimaDoacao
+      };
+    })
+    .filter(x => x.diasSemDoacao > 30)
+    .sort((a, b) => b.diasSemDoacao - a.diasSemDoacao);
+
+    return {
+      totalAtivos,
+      totalInativos,
+      novosPorSemestre,
+      doacoesPorMes,
+      distribuicaoTipo,
+      ticketMedio,
+      taxaRetencao,
+      ltvTopBenefactors: ltvTopBenefactors.slice(0, 10),
+      aniversariantesMes,
+      distribuicaoGeografica,
+      filaReengajamento,
+      retornoCampanhas
+    };
+  }
+}

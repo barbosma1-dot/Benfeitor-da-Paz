@@ -1,0 +1,6 @@
+{
+  "name": "CRM de Benfeitores",
+  "description": "CRM web para gerenciar e acompanhar os benfeitores e doadores da Comunidade Shalom, incluindo registro de benfeitorias, interações e transcrição de áudio com IA.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
