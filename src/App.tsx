@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
-  Download, Smartphone, Info
+  Download, Smartphone, Info, Monitor
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -446,17 +446,26 @@ export default function App() {
 
         {/* Bloco de Instalação PWA no Sidebar */}
         <div className="px-4 py-3 mx-4 mb-4 bg-neutral-800/40 rounded-xl border border-neutral-800/80 text-left">
-          <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-widest mb-1.5 flex items-center gap-1 font-sans">
-            <Smartphone className="w-3 h-3 text-yellow-500" />
-            Acesso Rápido PWA
+          <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-widest mb-2 flex items-center gap-1 font-sans">
+            <Monitor className="w-3 h-3 text-yellow-500" />
+            Aplicativo de Trabalho
           </p>
-          <button
-            onClick={handleInstallApp}
-            className="w-full py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-bold rounded-lg text-[11px] flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
-          >
-            <Download className="w-3.5 h-3.5 text-neutral-950" />
-            Instalar no Celular
-          </button>
+          <div className="space-y-1.5">
+            <button
+              onClick={handleInstallApp}
+              className="w-full py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-[11px] flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+            >
+              <Monitor className="w-3.5 h-3.5 text-neutral-950" />
+              Instalar no Computador
+            </button>
+            <button
+              onClick={() => setShowPwaInfo(true)}
+              className="w-full py-1.5 bg-neutral-800 hover:bg-neutral-700 active:scale-[0.98] text-neutral-300 font-bold rounded-lg text-[10px] flex items-center justify-center gap-1.5 cursor-pointer transition-all border border-neutral-700/50 font-sans"
+            >
+              <Smartphone className="w-3 h-3 text-neutral-400" />
+              Ver Instalação no Celular
+            </button>
+          </div>
         </div>
 
         {/* Perfil Equipe Operadora */}
@@ -652,16 +661,26 @@ export default function App() {
               </nav>
 
               {/* Instalar App no Mobile Drawer */}
-              <div className="px-2 py-3 border-t border-neutral-800/80 my-3">
+              <div className="px-2 py-3 border-t border-neutral-800/80 my-3 space-y-2">
                 <button
                   onClick={() => {
                     setIsMobileMenuOpen(false);
                     handleInstallApp();
                   }}
-                  className="w-full py-2 px-3 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-bold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+                  className="w-full py-2 px-3 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
                 >
                   <Download className="w-4 h-4 text-neutral-950" />
-                  Instalar no Celular
+                  Instalar no Aparelho
+                </button>
+                <button
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    setShowPwaInfo(true);
+                  }}
+                  className="w-full py-2 px-3 bg-neutral-800 hover:bg-neutral-700 active:scale-[0.98] text-neutral-300 font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all border border-neutral-700/50 font-sans"
+                >
+                  <Info className="w-3.5 h-3.5 text-neutral-400" />
+                  Como Instalar (Passo a Passo)
                 </button>
               </div>
 
