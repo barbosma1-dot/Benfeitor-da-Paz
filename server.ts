@@ -66,16 +66,7 @@ app.post('/api/benfeitores', async (req, res) => {
     
     let foto_url = undefined;
     if (foto_base64) {
-      // Salvar foto enviada como Base64
-      const match = foto_base64.match(/^data:image\/(\w+);base64,(.+)$/);
-      if (match) {
-        const ext = match[1];
-        const base64Data = match[2];
-        const fileName = `foto_${Date.now()}.${ext}`;
-        const filePath = path.join(UPLOADS_DIR, fileName);
-        fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
-        foto_url = `/uploads/${fileName}`;
-      }
+      foto_url = await dbInstance.uploadFoto(foto_base64);
     }
 
     const newB = await dbInstance.createBenfeitor({
@@ -102,15 +93,7 @@ app.put('/api/benfeitores/:id', async (req, res) => {
     let updates: any = { nome, email, telefone, endereco, data_nascimento, status, origem };
     
     if (foto_base64) {
-      const match = foto_base64.match(/^data:image\/(\w+);base64,(.+)$/);
-      if (match) {
-        const ext = match[1];
-        const base64Data = match[2];
-        const fileName = `foto_${Date.now()}.${ext}`;
-        const filePath = path.join(UPLOADS_DIR, fileName);
-        fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
-        updates.foto_url = `/uploads/${fileName}`;
-      }
+      updates.foto_url = await dbInstance.uploadFoto(foto_base64);
     }
 
     const updated = await dbInstance.updateBenfeitor(id, updates);
@@ -188,15 +171,7 @@ app.post('/api/interacoes', async (req, res) => {
     
     let audio_url = undefined;
     if (audio_base64) {
-      const match = audio_base64.match(/^data:audio\/(\w+);base64,(.+)$/);
-      if (match) {
-        const ext = match[1];
-        const base64Data = match[2];
-        const fileName = `audio_${Date.now()}.${ext}`;
-        const filePath = path.join(UPLOADS_DIR, fileName);
-        fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
-        audio_url = `/uploads/${fileName}`;
-      }
+      audio_url = await dbInstance.uploadAudio(audio_base64);
     }
 
     const newI = await dbInstance.createInteracao({

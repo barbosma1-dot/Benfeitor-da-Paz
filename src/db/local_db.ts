@@ -756,6 +756,37 @@ export class LocalDB {
       retornoCampanhas
     };
   }
+
+  // === AUXILIARES DE UPLOAD LOCAL ===
+  public uploadFoto(base64WithHeader: string): string {
+    const match = base64WithHeader.match(/^data:image\/(\w+);base64,(.+)$/);
+    if (!match) return '';
+    const ext = match[1];
+    const base64Data = match[2];
+    const fileName = `foto_${Date.now()}.${ext}`;
+    const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+    const filePath = path.join(uploadsDir, fileName);
+    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+    return `/uploads/${fileName}`;
+  }
+
+  public uploadAudio(base64WithHeader: string): string {
+    const match = base64WithHeader.match(/^data:audio\/(\w+);base64,(.+)$/);
+    if (!match) return '';
+    const ext = match[1];
+    const base64Data = match[2];
+    const fileName = `audio_${Date.now()}.${ext}`;
+    const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+    const filePath = path.join(uploadsDir, fileName);
+    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+    return `/uploads/${fileName}`;
+  }
 }
 
 import { SupabaseDB } from './supabase_db.js';
@@ -943,6 +974,16 @@ class DatabaseAdapter {
   public async getDashboardStats() {
     if (this.supabaseDb) return this.supabaseDb.getDashboardStats();
     return this.localDb.getDashboardStats();
+  }
+
+  public async uploadFoto(base64: string): Promise<string> {
+    if (this.supabaseDb) return this.supabaseDb.uploadFoto(base64);
+    return this.localDb.uploadFoto(base64);
+  }
+
+  public async uploadAudio(base64: string): Promise<string> {
+    if (this.supabaseDb) return this.supabaseDb.uploadAudio(base64);
+    return this.localDb.uploadAudio(base64);
   }
 }
 

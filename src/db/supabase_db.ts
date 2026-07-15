@@ -805,4 +805,65 @@ export class SupabaseDB {
       retornoCampanhas
     };
   }
+
+  // === UPLOADS PARA SUPABASE STORAGE ===
+  public async uploadFoto(base64WithHeader: string): Promise<string> {
+    const match = base64WithHeader.match(/^data:image\/(\w+);base64,(.+)$/);
+    if (!match) throw new Error('Formato de imagem inválido');
+    const ext = match[1];
+    const base64Data = match[2];
+    const fileName = `foto_${Date.now()}.${ext}`;
+    
+    // Decodificação Base64 portátil para Uint8Array
+    const raw = atob(base64Data);
+    const fileData = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+      fileData[i] = raw.charCodeAt(i);
+    }
+    
+    const { error } = await this.client.storage
+      .from('fotos-benfeitores')
+      .upload(fileName, fileData, {
+        contentType: `image/${ext}`,
+        upsert: true
+      });
+      
+    if (error) throw error;
+    
+    const { data: { publicUrl } } = this.client.storage
+      .from('fotos-benfeitores')
+      .getPublicUrl(fileName);
+      
+    return publicUrl;
+  }
+  
+  public async uploadAudio(base64WithHeader: string): Promise<string> {
+    const match = base64WithHeader.match(/^data:audio\/(\w+);base64,(.+)$/);
+    if (!match) throw new Error('Formato de áudio inválido');
+    const ext = match[1];
+    const base64Data = match[2];
+    const fileName = `audio_${Date.now()}.${ext}`;
+    
+    // Decodificação Base64 portátil para Uint8Array
+    const raw = atob(base64Data);
+    const fileData = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+      fileData[i] = raw.charCodeAt(i);
+    }
+    
+    const { error } = await this.client.storage
+      .from('audios-ligacoes')
+      .upload(fileName, fileData, {
+        contentType: `audio/${ext}`,
+        upsert: true
+      });
+      
+    if (error) throw error;
+    
+    const { data: { publicUrl } } = this.client.storage
+      .from('audios-ligacoes')
+      .getPublicUrl(fileName);
+      
+    return publicUrl;
+  }
 }
