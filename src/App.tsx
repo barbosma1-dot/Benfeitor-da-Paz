@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
-  Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake
+  Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
+  Download, Smartphone, Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -45,6 +46,33 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(true);
   const [syncingMembros, setSyncingMembros] = useState(false);
 
+  // Estados do PWA e Instalação
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [showPwaInfo, setShowPwaInfo] = useState(false);
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: any) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setDeferredPrompt(null);
+      }
+    } else {
+      setShowPwaInfo(true);
+    }
+  };
+
   // Carregar todos os dados ao iniciar
   const loadAllData = async () => {
     setLoadingData(true);
@@ -82,8 +110,8 @@ export default function App() {
     try {
       const res = await fetch('/api/stats');
       const data = await res.json();
-      if (data.stats) {
-        setStats(data.stats);
+      if (data) {
+        setStats(data.stats || data);
       }
     } catch (e) {
       console.error('Erro ao buscar estatísticas:', e);
@@ -416,6 +444,21 @@ export default function App() {
           })}
         </nav>
 
+        {/* Bloco de Instalação PWA no Sidebar */}
+        <div className="px-4 py-3 mx-4 mb-4 bg-neutral-800/40 rounded-xl border border-neutral-800/80 text-left">
+          <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-widest mb-1.5 flex items-center gap-1 font-sans">
+            <Smartphone className="w-3 h-3 text-yellow-500" />
+            Acesso Rápido PWA
+          </p>
+          <button
+            onClick={handleInstallApp}
+            className="w-full py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-bold rounded-lg text-[11px] flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+          >
+            <Download className="w-3.5 h-3.5 text-neutral-950" />
+            Instalar no Celular
+          </button>
+        </div>
+
         {/* Perfil Equipe Operadora */}
         <div className="p-4 border-t border-neutral-800 bg-neutral-950/40 flex items-center gap-3">
           <div className="w-8 h-8 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 flex items-center justify-center font-bold text-xs">
@@ -608,12 +651,129 @@ export default function App() {
                 })}
               </nav>
 
+              {/* Instalar App no Mobile Drawer */}
+              <div className="px-2 py-3 border-t border-neutral-800/80 my-3">
+                <button
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    handleInstallApp();
+                  }}
+                  className="w-full py-2 px-3 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-bold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+                >
+                  <Download className="w-4 h-4 text-neutral-950" />
+                  Instalar no Celular
+                </button>
+              </div>
+
               <div className="pt-4 border-t border-neutral-800 mt-auto text-left flex items-center gap-2 text-xs text-neutral-400">
                 <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
                 <span>Secretaria Shalom Ativa</span>
               </div>
             </motion.aside>
           </>
+        )}
+      </AnimatePresence>
+
+      {/* Modal de Instruções de Instalação PWA */}
+      <AnimatePresence>
+        {showPwaInfo && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowPwaInfo(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            ></motion.div>
+            
+            {/* Card */}
+            <motion.div
+              initial={{ scale: 0.95, y: 15, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: 15, opacity: 0 }}
+              className="relative bg-white rounded-2xl shadow-xl border border-gray-100 max-w-md w-full overflow-hidden text-left z-10"
+            >
+              {/* Header */}
+              <div className="p-6 bg-neutral-900 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-yellow-500 animate-pulse" />
+                  <div>
+                    <h3 className="text-sm font-extrabold font-sans text-white">Como Instalar o Aplicativo</h3>
+                    <p className="text-[10px] text-gray-300 font-medium">CRM de Benfeitores na Tela Inicial</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowPwaInfo(false)}
+                  className="p-1 rounded-full hover:bg-white/10 text-gray-300 hover:text-white transition-all cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Content */}
+              <div className="p-6 space-y-4 max-h-[65vh] overflow-y-auto">
+                <p className="text-xs text-gray-500 leading-relaxed font-medium">
+                  Você pode instalar este CRM diretamente no seu celular (Android ou iPhone) ou computador para utilizá-lo como um aplicativo nativo, com carregamento rápido e acesso offline.
+                </p>
+
+                <div className="space-y-3">
+                  {/* iOS / Safari */}
+                  <div className="flex gap-3 p-3 bg-neutral-50 rounded-xl border border-neutral-100">
+                    <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center flex-shrink-0 font-bold text-xs">
+                      iOS
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-xs font-bold text-gray-900 font-sans">No iPhone (Safari)</h4>
+                      <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
+                        1. Toque no botão de <span className="font-bold text-neutral-900">Compartilhar</span> (quadrado com uma seta para cima).<br />
+                        2. Role para baixo e toque em <span className="font-semibold text-neutral-900">Adicionar à Tela de Início</span>.<br />
+                        3. Confirme clicando em <span className="font-bold text-blue-600">Adicionar</span> no canto superior.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Android / Chrome */}
+                  <div className="flex gap-3 p-3 bg-neutral-50 rounded-xl border border-neutral-100">
+                    <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center flex-shrink-0 font-bold text-xs">
+                      AND
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-xs font-bold text-gray-900 font-sans">No Android (Chrome)</h4>
+                      <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
+                        1. Toque nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito.<br />
+                        2. Escolha <span className="font-semibold text-neutral-900">Instalar Aplicativo</span> ou <span className="font-semibold text-neutral-900">Adicionar à tela inicial</span>.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Desktop */}
+                  <div className="flex gap-3 p-3 bg-neutral-50 rounded-xl border border-neutral-100">
+                    <div className="w-8 h-8 rounded-full bg-yellow-100 text-yellow-700 flex items-center justify-center flex-shrink-0 font-bold text-xs">
+                      PC
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-xs font-bold text-gray-900 font-sans">No Computador (Chrome/Edge)</h4>
+                      <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
+                        1. Clique no ícone de instalação <span className="font-bold text-neutral-900">⊕</span> na barra de endereços (ao lado do link).<br />
+                        2. Confirme clicando em <span className="font-semibold text-neutral-900">Instalar</span>.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="p-4 bg-gray-50 border-t border-gray-100 flex justify-end">
+                <button
+                  onClick={() => setShowPwaInfo(false)}
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-lg cursor-pointer transition-all shadow-sm"
+                >
+                  Entendido
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

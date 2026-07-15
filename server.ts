@@ -313,30 +313,13 @@ app.post('/api/settings', async (req, res) => {
 app.post('/api/membros/sync', async (req, res) => {
   try {
     const settings = await dbInstance.getSettings();
-    console.log(`Iniciando sincronização real com ${settings.wopsh_api_url}...`);
+    console.log(`Iniciando sincronização com ${settings.wopsh_api_url}...`);
     
     let membrosExternos = [];
-    try {
-      if (settings.wopsh_api_url && !settings.wopsh_api_url.includes('example') && !settings.wopsh_api_url.includes('pages.dev')) {
-        const response = await fetch(settings.wopsh_api_url, {
-          headers: {
-            'Authorization': `Bearer ${settings.wopsh_api_key}`,
-            'x-api-key': settings.wopsh_api_key,
-            'Accept': 'application/json'
-          }
-        });
-        if (response.ok) {
-          membrosExternos = await response.json();
-          console.log(`Sincronizados ${membrosExternos.length} membros reais da Wopsh API.`);
-        } else {
-          console.warn(`Wopsh API retornou status ${response.status}. Usando fallback simulado.`);
-          throw new Error(`API retornou status ${response.status}`);
-        }
-      } else {
-        throw new Error('Sincronização de simulação.');
-      }
-    } catch (fetchError) {
-      console.log('Utilizando lista simulada de sincronização...');
+    const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.includes('example');
+
+    if (isMock) {
+      console.log('Utilizando lista simulada de sincronização (modo exemplo)...');
       membrosExternos = [
         { nome: 'Felipe Ribeiro Cruz', ref_externo_id: 'wop-01', telefone: '(85) 99777-1122', email: 'felipe.cruz@wopsh.pages.dev' },
         { nome: 'Gabriela Vasconcelos', ref_externo_id: 'wop-02', telefone: '(85) 98888-2233', email: 'gabriela.v@wopsh.pages.dev' },
@@ -344,6 +327,24 @@ app.post('/api/membros/sync', async (req, res) => {
         { nome: 'Manoel de Sousa Lima', ref_externo_id: 'wop-04', telefone: '(85) 98765-4321', email: 'manoel.sousa@wopsh.pages.dev' },
         { nome: 'Catarina de Sena Rocha', ref_externo_id: 'wop-05', telefone: '(85) 99911-2233', email: 'catarina.sena@wopsh.pages.dev' }
       ];
+    } else {
+      try {
+        const response = await fetch(settings.wopsh_api_url, {
+          headers: {
+            'Authorization': `Bearer ${settings.wopsh_api_key}`,
+            'x-api-key': settings.wopsh_api_key,
+            'Accept': 'application/json'
+          }
+        });
+        if (!response.ok) {
+          throw new Error(`A API externa retornou status ${response.status}`);
+        }
+        membrosExternos = await response.json();
+        console.log(`Sincronizados ${membrosExternos.length} membros reais da Wopsh API.`);
+      } catch (fetchError: any) {
+        console.error('Erro na sincronização real:', fetchError);
+        throw new Error(`Falha na sincronização real: ${fetchError.message}`);
+      }
     }
 
     const synced = await dbInstance.syncMembros(membrosExternos);

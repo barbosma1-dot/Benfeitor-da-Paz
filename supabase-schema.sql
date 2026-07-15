@@ -197,3 +197,56 @@ CREATE POLICY "Acesso completo para usuários autenticados" ON public.envios_men
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanhas_promocao FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanha_conversoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.configuracoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
+
+-- ==========================================
+-- SUPABASE STORAGE BUCKETS & POLICIES
+-- ==========================================
+
+-- Criar buckets se não existirem
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('fotos-benfeitores', 'fotos-benfeitores', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('audios-ligacoes', 'audios-ligacoes', true)
+ON CONFLICT (id) DO NOTHING;
+
+-- Remover políticas se já existirem para evitar conflitos de nomes
+DROP POLICY IF EXISTS "Leitura pública de fotos" ON storage.objects;
+DROP POLICY IF EXISTS "Escrita de fotos para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Deleção de fotos para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Leitura pública de áudios" ON storage.objects;
+DROP POLICY IF EXISTS "Escrita de áudios para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Deleção de áudios para autenticados" ON storage.objects;
+
+-- Políticas para fotos-benfeitores
+CREATE POLICY "Leitura pública de fotos" 
+ON storage.objects FOR SELECT 
+TO public 
+USING (bucket_id = 'fotos-benfeitores');
+
+CREATE POLICY "Escrita de fotos para autenticados" 
+ON storage.objects FOR INSERT 
+TO authenticated 
+WITH CHECK (bucket_id = 'fotos-benfeitores');
+
+CREATE POLICY "Deleção de fotos para autenticados" 
+ON storage.objects FOR DELETE 
+TO authenticated 
+USING (bucket_id = 'fotos-benfeitores');
+
+-- Políticas para audios-ligacoes
+CREATE POLICY "Leitura pública de áudios" 
+ON storage.objects FOR SELECT 
+TO public 
+USING (bucket_id = 'audios-ligacoes');
+
+CREATE POLICY "Escrita de áudios para autenticados" 
+ON storage.objects FOR INSERT 
+TO authenticated 
+WITH CHECK (bucket_id = 'audios-ligacoes');
+
+CREATE POLICY "Deleção de áudios para autenticados" 
+ON storage.objects FOR DELETE 
+TO authenticated 
+USING (bucket_id = 'audios-ligacoes');

@@ -233,30 +233,13 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       if (id === 'sync' && method === 'POST') {
         const settings = await db.getSettings();
-        console.log(`[Cloudflare Function] Sincronização real com ${settings.wopsh_api_url}...`);
+        console.log(`[Cloudflare Function] Sincronização com ${settings.wopsh_api_url}...`);
         
         let membrosExternos = [];
-        try {
-          if (settings.wopsh_api_url && !settings.wopsh_api_url.includes('example') && !settings.wopsh_api_url.includes('pages.dev')) {
-            const response = await fetch(settings.wopsh_api_url, {
-              headers: {
-                'Authorization': `Bearer ${settings.wopsh_api_key}`,
-                'x-api-key': settings.wopsh_api_key,
-                'Accept': 'application/json'
-              }
-            });
-            if (response.ok) {
-              membrosExternos = await response.json();
-              console.log(`[Cloudflare Function] Sincronizados ${membrosExternos.length} membros reais.`);
-            } else {
-              console.warn(`[Cloudflare Function] Wopsh API returned status ${response.status}. Falling back to default list.`);
-              throw new Error(`API returned status ${response.status}`);
-            }
-          } else {
-            throw new Error('Sincronização de simulação.');
-          }
-        } catch (fetchError) {
-          console.log('[Cloudflare Function] Utilizando lista simulada de sincronização...');
+        const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.includes('example');
+
+        if (isMock) {
+          console.log('[Cloudflare Function] Utilizando lista simulada de sincronização (modo exemplo)...');
           membrosExternos = [
             { nome: 'Felipe Ribeiro Cruz', ref_externo_id: 'wop-01', telefone: '(85) 99777-1122', email: 'felipe.cruz@wopsh.pages.dev' },
             { nome: 'Gabriela Vasconcelos', ref_externo_id: 'wop-02', telefone: '(85) 98888-2233', email: 'gabriela.v@wopsh.pages.dev' },
@@ -264,6 +247,27 @@ export async function onRequest(context: { request: Request; env: Env; params: {
             { nome: 'Manoel de Sousa Lima', ref_externo_id: 'wop-04', telefone: '(85) 98765-4321', email: 'manoel.sousa@wopsh.pages.dev' },
             { nome: 'Catarina de Sena Rocha', ref_externo_id: 'wop-05', telefone: '(85) 99911-2233', email: 'catarina.sena@wopsh.pages.dev' }
           ];
+        } else {
+          try {
+            const response = await fetch(settings.wopsh_api_url, {
+              headers: {
+                'Authorization': `Bearer ${settings.wopsh_api_key}`,
+                'x-api-key': settings.wopsh_api_key,
+                'Accept': 'application/json'
+              }
+            });
+            if (!response.ok) {
+              throw new Error(`A API externa retornou status ${response.status}`);
+            }
+            membrosExternos = await response.json();
+            console.log(`[Cloudflare Function] Sincronizados ${membrosExternos.length} membros reais.`);
+          } catch (fetchError: any) {
+            console.error('[Cloudflare Function] Erro na sincronização real:', fetchError);
+            return new Response(
+              JSON.stringify({ error: `Falha na sincronização real: ${fetchError.message}` }),
+              { status: 500, headers }
+            );
+          }
         }
 
         const synced = await db.syncMembros(membrosExternos);
