@@ -45,6 +45,7 @@ export default function App() {
   const [loadingStats, setLoadingStats] = useState(true);
   const [loadingData, setLoadingData] = useState(true);
   const [syncingMembros, setSyncingMembros] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // Estados do PWA e Instalação
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -105,18 +106,48 @@ export default function App() {
   // Carregar todos os dados ao iniciar
   const loadAllData = async () => {
     setLoadingData(true);
+    setApiError(null);
     try {
-      const results = await Promise.allSettled([
-        fetch('/api/benfeitores').then(r => r.json()),
-        fetch('/api/tipos').then(r => r.json()),
-        fetch('/api/benfeitorias').then(r => r.json()),
-        fetch('/api/interacoes').then(r => r.json()),
-        fetch('/api/oracoes').then(r => r.json()),
-        fetch('/api/mensagens').then(r => r.json()),
-        fetch('/api/membros').then(r => r.json()),
-        fetch('/api/notificacoes').then(r => r.json()),
-        fetch('/api/envios').then(r => r.json()),
-      ]);
+      const endpoints = [
+        '/api/benfeitores',
+        '/api/tipos',
+        '/api/benfeitorias',
+        '/api/interacoes',
+        '/api/oracoes',
+        '/api/mensagens',
+        '/api/membros',
+        '/api/notificacoes',
+        '/api/envios'
+      ];
+
+      const fetches = endpoints.map(async (url) => {
+        const res = await fetch(url);
+        const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
+        if (!res.ok) {
+          throw new Error(data.error || `Erro de servidor: ${res.status}`);
+        }
+        if (data && data.error) {
+          throw new Error(data.error);
+        }
+        return data;
+      });
+
+      const results = await Promise.allSettled(fetches);
+
+      let hasError = false;
+      let errorMsg = '';
+
+      results.forEach((res) => {
+        if (res.status === 'rejected') {
+          hasError = true;
+          errorMsg = res.reason?.message || 'Falha de conexão com as APIs de banco de dados.';
+        }
+      });
+
+      if (hasError) {
+        setApiError(errorMsg);
+        return;
+      }
 
       if (results[0].status === 'fulfilled') setBenfeitores(results[0].value);
       if (results[1].status === 'fulfilled') setTipos(results[1].value);
@@ -127,8 +158,9 @@ export default function App() {
       if (results[6].status === 'fulfilled') setMembros(results[6].value);
       if (results[7].status === 'fulfilled') setNotificacoes(results[7].value);
       if (results[8].status === 'fulfilled') setEnvios(results[8].value);
-    } catch (e) {
+    } catch (e: any) {
       console.error('Erro ao buscar dados da API:', e);
+      setApiError(e.message || 'Erro de rede ou permissão ao carregar os dados.');
     } finally {
       setLoadingData(false);
     }
@@ -136,14 +168,22 @@ export default function App() {
 
   const loadStats = async () => {
     setLoadingStats(true);
+    setApiError(null);
     try {
       const res = await fetch('/api/stats');
-      const data = await res.json();
+      const data = await res.json().catch(() => ({ error: 'Erro ao processar estatísticas do servidor.' }));
+      if (!res.ok) {
+        throw new Error(data.error || `Erro de servidor (${res.status})`);
+      }
+      if (data && data.error) {
+        throw new Error(data.error);
+      }
       if (data) {
         setStats(data.stats || data);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Erro ao buscar estatísticas:', e);
+      setApiError(e.message || 'Erro de rede ou de configuração ao carregar estatísticas.');
     } finally {
       setLoadingStats(false);
     }
@@ -156,6 +196,7 @@ export default function App() {
 
   // Atalho para forçar recarga de tudo
   const handleFullSync = async () => {
+    setApiError(null);
     await Promise.all([loadAllData(), loadStats()]);
   };
 
@@ -586,83 +627,169 @@ export default function App() {
 
         {/* CONTAINER DINÂMICO PARA COMPONENTES */}
         <main className="flex-1 overflow-y-auto p-6 bg-[#FAF8F5]">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -5 }}
-              transition={{ duration: 0.15 }}
-              className="h-full"
-            >
-              {activeTab === 'dashboard' && (
-                <DashboardView 
-                  stats={stats} 
-                  onNavigateToBenfeitores={handleNavigateToBenfeitores}
-                  onNavigateToNotificacoes={handleNavigateToNotificacoes}
-                  onSync={handleFullSync}
-                  loading={loadingStats}
-                />
-              )}
+          {apiError ? (
+            <div className="max-w-3xl mx-auto my-4 bg-white border border-yellow-200 rounded-2xl shadow-sm overflow-hidden font-sans">
+              <div className="p-6 bg-yellow-500/10 border-b border-yellow-100 flex items-center gap-3">
+                <div className="p-2 bg-yellow-500/20 text-yellow-700 rounded-xl">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900 font-sans">Conexão Pendente com o Banco de Dados</h2>
+                  <p className="text-xs text-neutral-600 font-sans">O Shalom CRM necessita de configuração para funcionar em produção.</p>
+                </div>
+              </div>
+              
+              <div className="p-6 space-y-5">
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 font-sans">O que está acontecendo?</h3>
+                  <p className="text-xs text-neutral-700 leading-relaxed font-sans">
+                    Sua aplicação está hospedada na Cloudflare Pages, mas as chaves de acesso ao banco de dados Supabase (PostgreSQL) e/ou do Google Gemini não foram configuradas ou não puderam ser acessadas no painel da Cloudflare.
+                  </p>
+                </div>
 
-              {activeTab === 'benfeitores' && (
-                <BenfeitoresView 
-                  benfeitores={benfeitores}
-                  tipos={tipos}
-                  benfeitorias={benfeitorias}
-                  interacoes={interacoes}
-                  oracoes={oracoes}
-                  selectedBenfeitorId={selectedBenfeitorId}
-                  onSelectBenfeitor={setSelectedBenfeitorId}
-                  onRefresh={handleFullSync}
-                  onAddBenfeitor={handleAddBenfeitor}
-                  onUpdateBenfeitor={handleUpdateBenfeitor}
-                  onDeleteBenfeitor={handleDeleteBenfeitor}
-                  onAddBenfeitoria={handleAddBenfeitoria}
-                  onDeleteBenfeitoria={handleDeleteBenfeitoria}
-                  onAddInteracao={handleAddInteracao}
-                  onAddOracao={handleAddOracao}
-                />
-              )}
+                <div className="space-y-3 bg-neutral-50 p-4 rounded-xl border border-neutral-100">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-800 font-sans flex items-center gap-1.5">
+                    <Monitor className="w-3.5 h-3.5 text-neutral-600" />
+                    Como configurar em 2 minutos:
+                  </h3>
+                  
+                  <ol className="list-decimal pl-4 space-y-2.5 text-xs text-neutral-700 font-sans">
+                    <li>
+                      Acesse o painel da <strong>Cloudflare</strong> (<a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" className="text-yellow-600 hover:underline font-bold">dash.cloudflare.com</a>) e vá na aba <strong>Workers & Pages</strong>.
+                    </li>
+                    <li>
+                      Selecione o seu projeto de Pages chamado <strong>benfeitor-da-paz</strong>.
+                    </li>
+                    <li>
+                      Vá na aba superior <strong>Settings</strong> (Configurações) e depois clique em <strong>Environment variables</strong> (Variáveis de ambiente) no menu esquerdo.
+                    </li>
+                    <li>
+                      Na seção <strong>Environment variables</strong>, clique em <strong>Add variables</strong> (Adicionar variáveis) tanto para <em>Production</em> quanto para <em>Preview</em>, e adicione as seguintes variáveis:
+                      <div className="mt-2 space-y-1.5 font-mono text-[10px] bg-neutral-900 text-neutral-100 p-2.5 rounded-lg">
+                        <div className="flex justify-between border-b border-neutral-800 pb-1 text-yellow-400 font-bold">
+                          <span>Variável (Key)</span>
+                          <span>Origem do Valor</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>SUPABASE_URL</span>
+                          <span className="text-neutral-400">URL do seu projeto no Supabase</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>SUPABASE_SERVICE_ROLE_KEY</span>
+                          <span className="text-neutral-400">Chave service_role (secreta) do Supabase</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>GEMINI_API_KEY</span>
+                          <span className="text-neutral-400">Chave de API do Google Gemini (IA)</span>
+                        </div>
+                      </div>
+                    </li>
+                    <li>
+                      Após salvar, vá na aba superior <strong>Deployments</strong> (Implantações), clique nos três pontinhos <strong>(...)</strong> da implantação mais recente e selecione <strong>Retry deployment</strong> (Tentar novamente implantação) para carregar as novas variáveis.
+                    </li>
+                  </ol>
+                </div>
 
-              {activeTab === 'notificacoes' && (
-                <NotificacoesView 
-                  notificacoes={notificacoes}
-                  benfeitores={benfeitores}
-                  mensagens={mensagens}
-                  onUpdateStatus={handleUpdateNotifStatus}
-                  onRefresh={handleFullSync}
-                  loading={loadingData}
-                />
-              )}
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 font-sans">Detalhes técnicos do erro:</h3>
+                  <div className="p-3 bg-rose-50 text-rose-800 rounded-xl border border-rose-100 text-xs font-mono break-words">
+                    {apiError}
+                  </div>
+                </div>
 
-              {activeTab === 'mensagens' && (
-                <MensagensView 
-                  mensagens={mensagens}
-                  onAddMensagem={handleAddMensagem}
-                  onUpdateMensagem={handleUpdateMensagem}
-                  onDeleteMensagem={handleDeleteMensagem}
-                  loading={loadingData}
-                />
-              )}
+                <div className="pt-2 border-t border-neutral-100 flex items-center justify-between">
+                  <span className="text-[11px] text-neutral-500 font-sans">
+                    O banco de dados PostgreSQL é gerado automaticamente após a conexão.
+                  </span>
+                  <button
+                    onClick={handleFullSync}
+                    className="px-4 py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-95 text-neutral-950 font-extrabold rounded-lg text-xs flex items-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                    Tentar Conectar Agora
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -5 }}
+                transition={{ duration: 0.15 }}
+                className="h-full"
+              >
+                {activeTab === 'dashboard' && (
+                  <DashboardView 
+                    stats={stats} 
+                    onNavigateToBenfeitores={handleNavigateToBenfeitores}
+                    onNavigateToNotificacoes={handleNavigateToNotificacoes}
+                    onSync={handleFullSync}
+                    loading={loadingStats}
+                  />
+                )}
 
-              {activeTab === 'membros' && (
-                <MembrosView 
-                  membros={membros}
-                  mensagens={mensagens}
-                  envios={envios}
-                  oracoes={oracoes}
-                  onSyncMembros={handleSyncMembros}
-                  onAddEnvio={handleAddEnvio}
-                  loading={syncingMembros}
-                />
-              )}
+                {activeTab === 'benfeitores' && (
+                  <BenfeitoresView 
+                    benfeitores={benfeitores}
+                    tipos={tipos}
+                    benfeitorias={benfeitorias}
+                    interacoes={interacoes}
+                    oracoes={oracoes}
+                    selectedBenfeitorId={selectedBenfeitorId}
+                    onSelectBenfeitor={setSelectedBenfeitorId}
+                    onRefresh={handleFullSync}
+                    onAddBenfeitor={handleAddBenfeitor}
+                    onUpdateBenfeitor={handleUpdateBenfeitor}
+                    onDeleteBenfeitor={handleDeleteBenfeitor}
+                    onAddBenfeitoria={handleAddBenfeitoria}
+                    onDeleteBenfeitoria={handleDeleteBenfeitoria}
+                    onAddInteracao={handleAddInteracao}
+                    onAddOracao={handleAddOracao}
+                  />
+                )}
 
-              {activeTab === 'schema' && (
-                <SchemaView />
-              )}
-            </motion.div>
-          </AnimatePresence>
+                {activeTab === 'notificacoes' && (
+                  <NotificacoesView 
+                    notificacoes={notificacoes}
+                    benfeitores={benfeitores}
+                    mensagens={mensagens}
+                    onUpdateStatus={handleUpdateNotifStatus}
+                    onRefresh={handleFullSync}
+                    loading={loadingData}
+                  />
+                )}
+
+                {activeTab === 'mensagens' && (
+                  <MensagensView 
+                    mensagens={mensagens}
+                    onAddMensagem={handleAddMensagem}
+                    onUpdateMensagem={handleUpdateMensagem}
+                    onDeleteMensagem={handleDeleteMensagem}
+                    loading={loadingData}
+                  />
+                )}
+
+                {activeTab === 'membros' && (
+                  <MembrosView 
+                    membros={membros}
+                    mensagens={mensagens}
+                    envios={envios}
+                    oracoes={oracoes}
+                    onSyncMembros={handleSyncMembros}
+                    onAddEnvio={handleAddEnvio}
+                    loading={syncingMembros}
+                  />
+                )}
+
+                {activeTab === 'schema' && (
+                  <SchemaView />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          )}
         </main>
       </div>
 
