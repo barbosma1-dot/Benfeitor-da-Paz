@@ -161,6 +161,14 @@ CREATE TABLE public.campanha_conversoes (
 
 CREATE UNIQUE INDEX idx_campanha_conversoes_unique ON public.campanha_conversoes(campanha_id, benfeitor_id);
 
+-- 12. CONFIGURAÇÕES
+CREATE TABLE public.configuracoes (
+    chave TEXT PRIMARY KEY,
+    wopsh_api_url TEXT,
+    wopsh_api_key TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ==========================================
 -- ROW LEVEL SECURITY (RLS) & POLICIES
 -- ==========================================
@@ -175,6 +183,7 @@ ALTER TABLE public.notificacoes_pendentes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.envios_mensais ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campanhas_promocao ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campanha_conversoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.configuracoes ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.tipos_benfeitoria FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.benfeitores FOR ALL TO authenticated USING (true) WITH CHECK (true);
@@ -187,3 +196,4 @@ CREATE POLICY "Acesso completo para usuários autenticados" ON public.notificaco
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.envios_mensais FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanhas_promocao FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanha_conversoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Acesso completo para usuários autenticados" ON public.configuracoes FOR ALL TO authenticated USING (true) WITH CHECK (true);

@@ -49,9 +49,7 @@ export default function App() {
   const loadAllData = async () => {
     setLoadingData(true);
     try {
-      const [
-        resBen, resTip, resBft, resInt, resOra, resMsg, resMbr, resNot, resEnv
-      ] = await Promise.all([
+      const results = await Promise.allSettled([
         fetch('/api/benfeitores').then(r => r.json()),
         fetch('/api/tipos').then(r => r.json()),
         fetch('/api/benfeitorias').then(r => r.json()),
@@ -63,15 +61,15 @@ export default function App() {
         fetch('/api/envios').then(r => r.json()),
       ]);
 
-      setBenfeitores(resBen);
-      setTipos(resTip);
-      setBenfeitorias(resBft);
-      setInteracoes(resInt);
-      setOracoes(resOra);
-      setMensagens(resMsg);
-      setMembros(resMbr);
-      setNotificacoes(resNot);
-      setEnvios(resEnv);
+      if (results[0].status === 'fulfilled') setBenfeitores(results[0].value);
+      if (results[1].status === 'fulfilled') setTipos(results[1].value);
+      if (results[2].status === 'fulfilled') setBenfeitorias(results[2].value);
+      if (results[3].status === 'fulfilled') setInteracoes(results[3].value);
+      if (results[4].status === 'fulfilled') setOracoes(results[4].value);
+      if (results[5].status === 'fulfilled') setMensagens(results[5].value);
+      if (results[6].status === 'fulfilled') setMembros(results[6].value);
+      if (results[7].status === 'fulfilled') setNotificacoes(results[7].value);
+      if (results[8].status === 'fulfilled') setEnvios(results[8].value);
     } catch (e) {
       console.error('Erro ao buscar dados da API:', e);
     } finally {

@@ -587,7 +587,7 @@ export class SupabaseDB {
 
     // 3. Soma de doações em dinheiro por mês nos últimos 12 meses
     const mesesDoacoes: Record<string, number> = {};
-    const dataLimite = new Date('2026-07-15');
+    const dataLimite = new Date();
     for (let i = 11; i >= 0; i--) {
       const d = new Date(dataLimite);
       d.setMonth(dataLimite.getMonth() - i);
@@ -681,8 +681,8 @@ export class SupabaseDB {
       };
     });
 
-    // 7. Aniversariantes do mês (Julho)
-    const mesAtual = 7;
+    // 7. Aniversariantes do mês (mês atual)
+    const mesAtual = new Date().getMonth() + 1;
     const aniversariantesMes = benfeitores
       .filter(b => {
         if (!b.data_nascimento) return false;
@@ -725,7 +725,7 @@ export class SupabaseDB {
       .sort((a, b) => b.count - a.count);
 
     // 9. Taxa de retenção/churn
-    const refDate = new Date('2026-07-15');
+    const refDate = new Date();
     const tresMesesAtras = new Date(refDate);
     tresMesesAtras.setMonth(refDate.getMonth() - 3);
     const seisMesesAtras = new Date(refDate);
@@ -865,5 +865,47 @@ export class SupabaseDB {
       .getPublicUrl(fileName);
       
     return publicUrl;
+  }
+
+  // === CONFIGURAÇÕES ===
+  public async getSettings(): Promise<{ wopsh_api_url: string; wopsh_api_key: string }> {
+    try {
+      const { data, error } = await this.client
+        .from('configuracoes')
+        .select('*')
+        .eq('chave', 'wopsh')
+        .maybeSingle();
+
+      if (data && !error) {
+        return {
+          wopsh_api_url: data.wopsh_api_url || 'https://wopsh.pages.dev/api/membros',
+          wopsh_api_key: data.wopsh_api_key || 'wopsh-secret-key-123'
+        };
+      }
+    } catch (e) {
+      console.warn('[Supabase] Tabela "configuracoes" não encontrada ou erro ao carregar. Usando defaults.', e);
+    }
+    
+    // Fallback para variáveis de ambiente ou mock padrão
+    return {
+      wopsh_api_url: 'https://wopsh.pages.dev/api/membros',
+      wopsh_api_key: 'wopsh-secret-key-123'
+    };
+  }
+
+  public async setSettings(wopsh_api_url: string, wopsh_api_key: string): Promise<void> {
+    try {
+      const { error } = await this.client
+        .from('configuracoes')
+        .upsert({
+          chave: 'wopsh',
+          wopsh_api_url,
+          wopsh_api_key
+        });
+      if (error) throw error;
+    } catch (e: any) {
+      console.error('[Supabase] Erro ao salvar configurações no banco de dados:', e.message);
+      throw e;
+    }
   }
 }
