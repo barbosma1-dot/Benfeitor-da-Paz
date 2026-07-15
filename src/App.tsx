@@ -49,8 +49,32 @@ export default function App() {
   // Estados do PWA e Instalação
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showPwaInfo, setShowPwaInfo] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [showInstallBanner, setShowInstallBanner] = useState(true);
 
   useEffect(() => {
+    // Detectar se já está rodando em modo standalone (PWA instalado e aberto)
+    const checkStandalone = () => {
+      const isStandaloneMode = window.matchMedia('(display-mode: standalone)').matches 
+        || (window.navigator as any).standalone 
+        || document.referrer.includes('android-app://');
+      setIsStandalone(isStandaloneMode);
+    };
+    
+    checkStandalone();
+    
+    const mediaQuery = window.matchMedia('(display-mode: standalone)');
+    const handleDisplayModeChange = (e: MediaQueryListEvent) => {
+      setIsStandalone(e.matches);
+    };
+    
+    try {
+      mediaQuery.addEventListener('change', handleDisplayModeChange);
+    } catch (err) {
+      // Fallback para navegadores antigos
+      mediaQuery.addListener(handleDisplayModeChange);
+    }
+
     const handleBeforeInstallPrompt = (e: any) => {
       e.preventDefault();
       setDeferredPrompt(e);
@@ -58,6 +82,11 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      try {
+        mediaQuery.removeEventListener('change', handleDisplayModeChange);
+      } catch (err) {
+        mediaQuery.removeListener(handleDisplayModeChange);
+      }
     };
   }, []);
 
@@ -451,19 +480,26 @@ export default function App() {
             Aplicativo de Trabalho
           </p>
           <div className="space-y-1.5">
-            <button
-              onClick={handleInstallApp}
-              className="w-full py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-[11px] flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
-            >
-              <Monitor className="w-3.5 h-3.5 text-neutral-950" />
-              Instalar no Computador
-            </button>
+            {isStandalone ? (
+              <div className="w-full py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-extrabold rounded-lg text-[11px] flex items-center justify-center gap-2 font-sans select-none">
+                <Check className="w-4 h-4 text-emerald-400" />
+                App Instalado & Ativo
+              </div>
+            ) : (
+              <button
+                onClick={handleInstallApp}
+                className="w-full py-2 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-[11px] flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+              >
+                <Monitor className="w-3.5 h-3.5 text-neutral-950" />
+                Instalar no Computador
+              </button>
+            )}
             <button
               onClick={() => setShowPwaInfo(true)}
               className="w-full py-1.5 bg-neutral-800 hover:bg-neutral-700 active:scale-[0.98] text-neutral-300 font-bold rounded-lg text-[10px] flex items-center justify-center gap-1.5 cursor-pointer transition-all border border-neutral-700/50 font-sans"
             >
               <Smartphone className="w-3 h-3 text-neutral-400" />
-              Ver Instalação no Celular
+              Como Instalar (Celular/PC)
             </button>
           </div>
         </div>
@@ -485,6 +521,33 @@ export default function App() {
 
       {/* PAINEL DE CONTEÚDO PRINCIPAL */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
+        
+        {/* Banner de Incentivo à Instalação PWA */}
+        {!isStandalone && showInstallBanner && (
+          <div className="bg-gradient-to-r from-yellow-500 via-amber-500 to-yellow-600 text-neutral-950 px-6 py-2.5 flex items-center justify-between flex-shrink-0 shadow-md">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-neutral-950 animate-pulse" />
+              <span className="text-[11px] md:text-xs font-extrabold tracking-tight">
+                Aproveite a experiência completa! Instale o Shalom CRM como aplicativo no seu Computador para acesso instantâneo e alta performance.
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button 
+                onClick={handleInstallApp}
+                className="px-3 py-1 bg-neutral-950 text-yellow-400 hover:bg-neutral-900 active:scale-95 transition-all rounded-lg text-[10px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Monitor className="w-3 h-3" /> Instalar Agora
+              </button>
+              <button 
+                onClick={() => setShowInstallBanner(false)}
+                className="p-1 hover:bg-black/10 rounded-full text-neutral-950/70 hover:text-neutral-950 transition-colors cursor-pointer"
+                title="Fechar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         
         {/* BARRA SUPERIOR MOBILE & HEADER GERAL */}
         <header className="bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between flex-shrink-0 z-10 relative">
@@ -662,16 +725,23 @@ export default function App() {
 
               {/* Instalar App no Mobile Drawer */}
               <div className="px-2 py-3 border-t border-neutral-800/80 my-3 space-y-2">
-                <button
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    handleInstallApp();
-                  }}
-                  className="w-full py-2 px-3 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
-                >
-                  <Download className="w-4 h-4 text-neutral-950" />
-                  Instalar no Aparelho
-                </button>
+                {isStandalone ? (
+                  <div className="w-full py-2 px-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-extrabold rounded-lg text-xs flex items-center justify-center gap-2 font-sans select-none">
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    App Instalado & Ativo
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      handleInstallApp();
+                    }}
+                    className="w-full py-2 px-3 bg-yellow-500 hover:bg-yellow-600 active:scale-[0.98] text-neutral-950 font-extrabold rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md font-sans"
+                  >
+                    <Download className="w-4 h-4 text-neutral-950" />
+                    Instalar no Aparelho
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setIsMobileMenuOpen(false);
@@ -780,6 +850,44 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                {/* Painel de Diagnóstico de Instalação */}
+                <div className="mt-4 p-4 bg-yellow-50/50 rounded-xl border border-yellow-100 space-y-2.5">
+                  <h4 className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5 uppercase tracking-wider font-sans">
+                    <ShieldAlert className="w-4 h-4 text-yellow-600" />
+                    Diagnóstico de Instalação
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2 text-[10px] font-sans">
+                    <div className="bg-white p-2 rounded-lg border border-neutral-100">
+                      <span className="text-gray-500 block">Conexão Segura (HTTPS):</span>
+                      <span className={`font-bold block mt-0.5 ${window.location.protocol === 'https:' || window.location.hostname === 'localhost' ? 'text-emerald-600' : 'text-red-500'}`}>
+                        {window.location.protocol === 'https:' || window.location.hostname === 'localhost' ? 'Sim ✓' : 'Não (Necessário HTTPS) ✗'}
+                      </span>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-neutral-100">
+                      <span className="text-gray-500 block">Suporte PWA (Navegador):</span>
+                      <span className="text-emerald-600 font-bold block mt-0.5">
+                        {'serviceWorker' in navigator ? 'Disponível ✓' : 'Restrito ✗'}
+                      </span>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-neutral-100">
+                      <span className="text-gray-500 block">Status da Conexão:</span>
+                      <span className={`font-bold block mt-0.5 ${navigator.onLine ? 'text-emerald-600' : 'text-yellow-600'}`}>
+                        {navigator.onLine ? 'Online ✓' : 'Offline'}
+                      </span>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-neutral-100">
+                      <span className="text-gray-500 block">Instalado como App:</span>
+                      <span className={`font-bold block mt-0.5 ${isStandalone ? 'text-emerald-600' : 'text-gray-600'}`}>
+                        {isStandalone ? 'Sim ✓' : 'Não (No Navegador)'}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-gray-500 leading-normal font-sans pt-1">
+                    Nota: Se você estiver navegando em uma aba de visualização/iframe de desenvolvedor ou em modo anônimo, o recurso de instalação pode ser bloqueado pelas políticas de segurança do próprio navegador.
+                  </p>
+                </div>
+
               </div>
 
               {/* Footer */}
