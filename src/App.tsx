@@ -774,8 +774,8 @@ export default function App() {
                     <div className="space-y-1">
                       <h4 className="text-xs font-bold text-gray-900 font-sans">No Computador (Chrome/Edge)</h4>
                       <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
-                        1. Clique no ícone de instalação <span className="font-bold text-neutral-900">⊕</span> na barra de endereços (ao lado do link).<br />
-                        2. Confirme clicando em <span className="font-semibold text-neutral-900">Instalar</span>.
+                        1. Clique no ícone de instalação <span className="font-bold text-neutral-900">⊕</span> na barra de endereços (ao lado da estrela de favoritos).<br />
+                        2. <span className="font-semibold text-neutral-900">Caso o ícone não apareça</span>: clique nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito, vá em <span className="font-bold text-neutral-900">Salvar e compartilhar</span> e selecione <span className="font-semibold text-neutral-900">Instalar aplicativo...</span> (ou <span className="font-semibold text-neutral-900">Instalar Shalom CRM</span>).
                       </p>
                     </div>
                   </div>

@@ -12,7 +12,15 @@ const ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS);
+      // Caches each asset individually so that if one fails (e.g. 404 or redirect), 
+      // the entire service worker installation does not fail.
+      return Promise.all(
+        ASSETS.map((asset) => {
+          return cache.add(asset).catch((err) => {
+            console.warn(`[Service Worker] Falha ao cachear recurso individual: ${asset}`, err);
+          });
+        })
+      );
     }).then(() => self.skipWaiting())
   );
 });

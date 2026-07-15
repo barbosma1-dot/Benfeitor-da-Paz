@@ -21,7 +21,7 @@
     <!-- Service Worker Registration -->
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
+        const registerSW = () => {
           navigator.serviceWorker.register('/sw.js')
             .then((reg) => {
               console.log('Service Worker registrado com sucesso:', reg.scope);
@@ -29,7 +29,13 @@
             .catch((err) => {
               console.error('Falha ao registrar Service Worker:', err);
             });
-        });
+        };
+
+        if (document.readyState === 'complete') {
+          registerSW();
+        } else {
+          window.addEventListener('load', registerSW);
+        }
       }
     </script>
   </body>
