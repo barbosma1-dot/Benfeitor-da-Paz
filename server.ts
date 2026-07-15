@@ -433,7 +433,6 @@ app.post('/api/transcribe', async (req, res) => {
     const ai = getGeminiClient();
 
     if (ai) {
-      // Se tivermos um cliente real da Gemini API, chamamos o modelo gemini-3.5-flash com o áudio!
       try {
         // Extrai dados puros em base64 e o tipo mime
         const match = audio_base64.match(/^data:(audio\/\w+);base64,(.+)$/);
@@ -455,9 +454,14 @@ app.post('/api/transcribe', async (req, res) => {
                 data: base64Data
               }
             },
-            `Você é um assistente de atendimento da Comunidade Shalom. O áudio acima é uma ligação gravada com o benfeitor ${benfeitor_nome || 'da obra'}. 
-             Forneça uma transcrição completa em português, identificando as falas do Atendente e do Benfeitor. 
-             Mantenha o tom cristão, acolhedor e grato típico da Comunidade Católica Shalom (com saudações como "Shalom" e pedidos de bênção).`
+            `Você é um transcritor de áudio profissional de extrema precisão e fidedignidade.
+             Sua única tarefa é transcrever o áudio fornecido em português exatamente como ele foi falado, palavra por palavra, de forma literal.
+             
+             INSTRUÇÕES CRÍTICAS PARA EVITAR ALUCINAÇÕES:
+             1. NÃO invente, adicione, altere ou infira absolutamente nenhuma informação que não esteja dita explicitamente no áudio.
+             2. NÃO adicione saudações, termos religiosos ("Shalom", bênçãos, orações) ou nomes de pessoas se eles não estiverem explicitamente expressos no áudio.
+             3. Identifique as falas dos interlocutores de forma neutra (ex: "Voz 1", "Voz 2") ou como "Atendente" e "Benfeitor" somente se o contexto sonoro do diálogo deixar isso 100% indiscutível.
+             4. Se o áudio estiver em silêncio, ruído ou for impossível de compreender, retorne estritamente: "Não foi possível transcrever o áudio (áudio sem falas identificáveis)." - NUNCA simule ou crie um diálogo fictício.`
           ]
         });
 
@@ -466,27 +470,14 @@ app.post('/api/transcribe', async (req, res) => {
         return;
       } catch (geminiError: any) {
         console.error('Falha na chamada da Gemini API para áudio:', geminiError);
-        // Fallback para simulação inteligente em caso de falha na API
+        return res.status(500).json({ error: `A chamada da Gemini API falhou: ${geminiError.message || geminiError}` });
       }
     }
 
-    // --- MODO DE SIMULAÇÃO INTELIGENTE (se não houver chave ou em caso de erro de rede) ---
-    console.log('Utilizando simulação de transcrição baseada no contexto do benfeitor.');
-    
-    // Gerar um diálogo católico Shalom altamente realista baseado nos dados do benfeitor
-    const nome = benfeitor_nome || 'Dona Maria';
-    const dialogosShalom = [
-      `Atendente: Olá, ${nome}, tudo bem? Aqui é o pessoal da Comunidade Shalom. Ligamos para agradecer sua generosa doação deste mês e saber se tem algum pedido de oração especial para hoje!\n\n${nome}: Ô meu filho, Shalom! Que benção vocês ligarem. Eu gostaria muito de rezar pela minha saúde e pelos meus filhos. Muito obrigada pela dedicação de vocês!\n\nAtendente: Amém, ${nome}! Já anotamos aqui para colocar no altar na nossa próxima vigília. Que o Senhor lhe abençoe rica e abundantemente. Shalom!\n\n${nome}: Deus os abençoe, meus filhos. Shalom!`,
-      `Atendente: Shalom, ${nome}! Que alegria falar com você! Estamos ligando da central de benfeitores Shalom para agradecer por caminhar conosco neste mês e partilhar como as obras sociais estão avançando graças a você.\n\n${nome}: Shalom! Fico tão feliz em saber disso. Eu contribuo com muito amor, sei que é para a evangelização de muitos jovens. Contem sempre comigo!\n\nAtendente: Nós é que agradecemos de coração, ${nome}. Você faz parte desta família. Rezamos por suas intenções de vida e trabalho hoje. Shalom!\n\n${nome}: Amém, Shalom! Deus abençoe.`,
-      `Atendente: Olá, ${nome}, bom dia! Shalom! Ligamos para desejar as bênçãos de Deus para esta semana e registrar seu carinho em nossa comunidade.\n\n${nome}: Shalom! Bom dia! Que surpresa boa. Eu queria pedir oração pela minha família, estamos passando por um momento de decisão importante.\n\nAtendente: Com certeza, ${nome}. Estaremos intercedendo por vocês para que o Espírito Santo guie cada passo. Muito obrigado por ser esse canal da providência de Deus para nós.\n\n${nome}: Obrigado eu, meus irmãos. Vocês são uma bênção. Shalom!`
-    ];
-
-    const randomIdx = Math.floor(Math.random() * dialogosShalom.length);
-    const simulatedText = dialogosShalom[randomIdx];
-
-    // Simula um delay pequeno de processamento
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    res.json({ text: `[Transcrição Inteligente Simulada]\n\n${simulatedText}` });
+    // Se não houver cliente configurado, retornamos erro informativo em vez de simulação inventada
+    res.status(500).json({ 
+      error: 'A transcrição via IA não está disponível porque a chave GEMINI_API_KEY não foi configurada. Diálogos fictícios não foram criados para evitar falsas informações.' 
+    });
 
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Erro durante a transcrição do áudio.' });

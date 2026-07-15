@@ -391,9 +391,14 @@ export async function onRequest(context: { request: Request; env: Env; params: {
               data: base64Data
             }
           },
-          `Você é um assistente de atendimento da Comunidade Shalom. O áudio acima é uma ligação gravada com o benfeitor ${benfeitor_nome || 'da obra'}. 
-           Forneça uma transcrição completa em português, identificando as falas do Atendente e do Benfeitor. 
-           Mantenha o tom cristão, acolhedor e grato típico da Comunidade Católica Shalom (com saudações como "Shalom" e pedidos de bênção).`
+          `Você é um transcritor de áudio profissional de extrema precisão e fidedignidade.
+           Sua única tarefa é transcrever o áudio fornecido em português exatamente como ele foi falado, palavra por palavra, de forma literal.
+           
+           INSTRUÇÕES CRÍTICAS PARA EVITAR ALUCINAÇÕES:
+           1. NÃO invente, adicione, altere ou infira absolutamente nenhuma informação que não esteja dita explicitamente no áudio.
+           2. NÃO adicione saudações, termos religiosos ("Shalom", bênçãos, orações) ou nomes de pessoas se eles não estiverem explicitamente expressos no áudio.
+           3. Identifique as falas dos interlocutores de forma neutra (ex: "Voz 1", "Voz 2") ou como "Atendente" e "Benfeitor" somente se o contexto sonoro do diálogo deixar isso 100% indiscutível.
+           4. Se o áudio estiver em silêncio, ruído ou for impossível de compreender, retorne estritamente: "Não foi possível transcrever o áudio (áudio sem falas identificáveis)." - NUNCA simule ou crie um diálogo fictício.`
         ]
       });
 

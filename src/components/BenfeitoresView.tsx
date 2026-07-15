@@ -68,7 +68,7 @@ export default function BenfeitoresView({
   const [doacaoData, setDoacaoData] = useState(new Date().toISOString().split('T')[0]);
 
   const [isAddInteracaoOpen, setIsAddInteracaoOpen] = useState(false);
-  const [interacaoCanal, setInteracaoCanal] = useState<CanalInteracao>('ligacao');
+  const [interacaoCanal, setInteracaoCanal] = useState<CanalInteracao>('whatsapp');
   const [interacaoResumo, setInteracaoResumo] = useState('');
   const [interacaoTranscricao, setInteracaoTranscricao] = useState('');
   const [audioBase64, setAudioBase64] = useState('');
@@ -691,16 +691,16 @@ export default function BenfeitoresView({
                           </div>
                         </div>
 
-                        {/* GRAVADOR DE ÁUDIO INTEGRADO (LIGAÇÃO) */}
-                        {interacaoCanal === 'ligacao' && (
+                        {/* GRAVADOR DE ÁUDIO INTEGRADO (WHATSAPP) */}
+                        {interacaoCanal === 'whatsapp' && (
                           <div className="bg-white border border-gray-200 rounded-xl p-2.5 space-y-2">
-                            <span className="text-[9px] uppercase tracking-wider text-gray-400 font-bold block">Gravador de Chamadas (Opcional)</span>
+                            <span className="text-[9px] uppercase tracking-wider text-gray-400 font-bold block">Gravação de Áudio/Mensagem de Voz WhatsApp (Opcional)</span>
                             <div className="flex items-center gap-2">
                               {!isRecording ? (
                                 <button
                                   type="button"
                                   onClick={startAudioRecording}
-                                  className="bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 cursor-pointer transition-colors border border-rose-200"
+                                  className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 cursor-pointer transition-colors border border-emerald-200"
                                 >
                                   <Mic className="w-3.5 h-3.5" /> Iniciar Gravação
                                 </button>
