@@ -86,9 +86,23 @@ export async function onRequest(context: { request: Request; env: Env; params: {
   }
 
   const isSuperAdmin = admin.nivel_acesso === 'super_admin';
+  const isCoordRegional = admin.nivel_acesso === 'coord_regional';
   let allowedMissaoIds: string[] = [];
+  let allowedRegionalIds: string[] = [];
 
-  if (!isSuperAdmin) {
+  if (isCoordRegional) {
+    // Coordenador Regional: enxerga automaticamente todas as missões das regionais vinculadas a ele
+    const userRegionais = await db.getUsuarioRegionais();
+    allowedRegionalIds = userRegionais
+      .filter(ur => ur.usuario_email.toLowerCase() === email.toLowerCase())
+      .map(ur => ur.regional_id);
+
+    const todasMissoes = await db.getMissoes();
+    allowedMissaoIds = todasMissoes
+      .filter(m => allowedRegionalIds.includes(m.regional_id))
+      .map(m => m.id);
+  } else if (!isSuperAdmin) {
+    // Responsável de Missão: enxerga apenas as missões explicitamente vinculadas a ele
     const userMissoes = await db.getUsuarioMissoes();
     allowedMissaoIds = userMissoes
       .filter(um => um.usuario_email.toLowerCase() === email.toLowerCase())
@@ -104,25 +118,34 @@ export async function onRequest(context: { request: Request; env: Env; params: {
   } else {
     if (allowedMissaoIds.length === 0) {
       return new Response(
-        JSON.stringify({ error: 'Você não tem missões associadas ao seu e-mail. Solicite acesso ao super admin.' }),
+        JSON.stringify({
+          error: isCoordRegional
+            ? 'Você não tem regional associada ao seu e-mail, ou sua regional ainda não possui missões cadastradas. Solicite acesso ao super admin.'
+            : 'Você não tem missões associadas ao seu e-mail. Solicite acesso ao super admin.'
+        }),
         { status: 403, headers }
       );
     }
 
     if (requestedMissaoId) {
       if (requestedMissaoId === 'all') {
-        return new Response(
-          JSON.stringify({ error: 'Apenas super administradores podem acessar a visão consolidada de todas as missões.' }),
-          { status: 403, headers }
-        );
+        if (!isCoordRegional) {
+          return new Response(
+            JSON.stringify({ error: 'Apenas super administradores e coordenadores regionais podem acessar a visão consolidada de missões.' }),
+            { status: 403, headers }
+          );
+        }
+        // Coordenador Regional pode consolidar a visão, mas restrita às missões da(s) sua(s) regional(is)
+        targetMissaoId = 'all';
+      } else {
+        if (!allowedMissaoIds.includes(requestedMissaoId)) {
+          return new Response(
+            JSON.stringify({ error: 'Você não possui permissão para acessar esta missão.' }),
+            { status: 403, headers }
+          );
+        }
+        targetMissaoId = requestedMissaoId;
       }
-      if (!allowedMissaoIds.includes(requestedMissaoId)) {
-        return new Response(
-          JSON.stringify({ error: 'Você não possui permissão para acessar esta missão.' }),
-          { status: 403, headers }
-        );
-      }
-      targetMissaoId = requestedMissaoId;
     } else {
       targetMissaoId = allowedMissaoIds[0];
     }
@@ -135,6 +158,13 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       { status: 400, headers }
     );
   }
+
+  // Filtro efetivo passado aos getters de dados:
+  // - super_admin com 'all' -> string 'all' (sem filtro, acesso irrestrito ao banco inteiro)
+  // - coord_regional com 'all' -> array das missões da(s) sua(s) regional(is) (nunca o banco todo)
+  // - qualquer outro caso -> uma única missão específica (string)
+  const missaoFilter: string | string[] =
+    targetMissaoId === 'all' && isCoordRegional ? allowedMissaoIds : targetMissaoId;
 
   try {
     // === 2. ROTAS ESPECIAIS DE PERFIL E CONFIGURAÇÃO DE SEGURANÇA ===
@@ -208,14 +238,19 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       if (method === 'GET') {
         const list = await db.getUsuariosAdmin();
         const userMissoes = await db.getUsuarioMissoes();
-        
+        const userRegionais = await db.getUsuarioRegionais();
+
         const formatted = list.map(adm => {
           const mIds = userMissoes
             .filter(um => um.usuario_email.toLowerCase() === adm.email.toLowerCase())
             .map(um => um.missao_id);
+          const rIds = userRegionais
+            .filter(ur => ur.usuario_email.toLowerCase() === adm.email.toLowerCase())
+            .map(ur => ur.regional_id);
           return {
             ...adm,
-            missaoIds: mIds
+            missaoIds: mIds,
+            regionalIds: rIds
           };
         });
         return new Response(JSON.stringify(formatted), { headers });
@@ -227,7 +262,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         if (body.missaoIds) {
           await db.setUsuarioMissoes(body.email, body.missaoIds);
         }
-        return new Response(JSON.stringify({ ...created, missaoIds: body.missaoIds || [] }), { status: 201, headers });
+        if (body.regionalIds) {
+          await db.setUsuarioRegionais(body.email, body.regionalIds);
+        }
+        return new Response(JSON.stringify({ ...created, missaoIds: body.missaoIds || [], regionalIds: body.regionalIds || [] }), { status: 201, headers });
       }
 
       if (id && method === 'PUT') {
@@ -235,6 +273,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         const updated = await db.updateUsuarioAdminRole(id, body.nivel_acesso);
         if (body.email && body.missaoIds) {
           await db.setUsuarioMissoes(body.email, body.missaoIds);
+        }
+        if (body.email && body.regionalIds) {
+          await db.setUsuarioRegionais(body.email, body.regionalIds);
         }
         return new Response(JSON.stringify(updated), { headers });
       }
@@ -244,6 +285,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         const targetAdm = list.find(adm => adm.id === id);
         if (targetAdm) {
           await db.setUsuarioMissoes(targetAdm.email, []);
+          await db.setUsuarioRegionais(targetAdm.email, []);
         }
         await db.deleteUsuarioAdmin(id);
         return new Response(JSON.stringify({ success: true }), { headers });
@@ -254,15 +296,15 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
     // STATS DO DASHBOARD
     if (entity === 'stats' && method === 'GET') {
-      await db.gerarNotificacoesAniversario(targetMissaoId);
-      const stats = await db.getDashboardStats(targetMissaoId);
+      await db.gerarNotificacoesAniversario(missaoFilter);
+      const stats = await db.getDashboardStats(missaoFilter);
       return new Response(JSON.stringify(stats), { headers });
     }
 
     // BENFEITORES CRUD
     if (entity === 'benfeitores') {
       if (!id && method === 'GET') {
-        const list = await db.getBenfeitores(targetMissaoId);
+        const list = await db.getBenfeitores(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -312,7 +354,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // BENFEITORIAS CRUD
     if (entity === 'benfeitorias') {
       if (!id && method === 'GET') {
-        const list = await db.getBenfeitorias(targetMissaoId);
+        const list = await db.getBenfeitorias(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -343,7 +385,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // INTERAÇÕES CRUD
     if (entity === 'interacoes') {
       if (method === 'GET') {
-        const list = await db.getInteracoes(targetMissaoId);
+        const list = await db.getInteracoes(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -367,7 +409,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // ORAÇÕES CRUD
     if (entity === 'oracoes') {
       if (!id && method === 'GET') {
-        const list = await db.getOracoes(targetMissaoId);
+        const list = await db.getOracoes(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -390,7 +432,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // TEMPLATES DE MENSAGENS CRUD
     if (entity === 'mensagens') {
       if (!id && method === 'GET') {
-        const list = await db.getMensagens(targetMissaoId);
+        const list = await db.getMensagens(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -425,7 +467,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // NOTIFICAÇÕES CRUD
     if (entity === 'notificacoes') {
       if (!id && method === 'GET') {
-        const list = await db.getNotificacoes(targetMissaoId);
+        const list = await db.getNotificacoes(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -439,7 +481,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // MEMBROS DA OBRA
     if (entity === 'membros') {
       if (!id && method === 'GET') {
-        const list = await db.getMembros(targetMissaoId);
+        const list = await db.getMembros(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -505,7 +547,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // ENVIOS MENSAIS
     if (entity === 'envios') {
       if (method === 'GET') {
-        const list = await db.getEnvios(targetMissaoId);
+        const list = await db.getEnvios(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -523,7 +565,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // CAMPANHAS
     if (entity === 'campanhas') {
       if (!id && method === 'GET') {
-        const list = await db.getCampanhas(targetMissaoId);
+        const list = await db.getCampanhas(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
       }
 
