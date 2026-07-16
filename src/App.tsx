@@ -81,7 +81,15 @@ export default function App() {
     const checkSession = async () => {
       setIsCheckingAuth(true);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        // Trava-de-segurança: se getSession() travar (ex: lock preso no navegador),
+        // não deixa a tela girando para sempre — cai para a tela de login em 8s.
+        const timeout = new Promise<{ data: { session: null } }>((resolve) =>
+          setTimeout(() => resolve({ data: { session: null } }), 8000)
+        );
+        const { data: { session } } = await Promise.race([
+          supabase.auth.getSession(),
+          timeout,
+        ]);
         if (session) {
           setSessionToken(session.access_token);
           setUserEmail(session.user.email || '');
