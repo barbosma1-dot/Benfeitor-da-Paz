@@ -3,7 +3,8 @@ import {
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, 
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
-  StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao
+  StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao,
+  NivelAcesso, UsuarioRegional
 } from '../types.js';
 
 // Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
@@ -35,6 +36,23 @@ export function toUuid(id: string): string {
 
 // ID da missão padrão usada na semeadura de dados exemplo (Fortaleza)
 const SEED_MISSAO_ID = '7f7f7f7f-7f7f-7f7f-7f7f-7f7f7f7f7f7f';
+
+// Filtro de missão aceito pelos getters "scoped":
+// - string único: filtra por uma única missão
+// - 'all': sem filtro (uso exclusivo de super_admin - visão global irrestrita)
+// - string[]: filtra por um conjunto de missões (uso de coord_regional - visão
+//   consolidada restrita apenas às missões da(s) sua(s) regional(is), nunca o banco todo)
+export type MissaoFilter = string | string[];
+
+function applyMissaoFilter(query: any, missaoId: MissaoFilter) {
+  if (Array.isArray(missaoId)) {
+    return query.in('missao_id', missaoId.map(toUuid));
+  }
+  if (missaoId && missaoId !== 'all') {
+    return query.eq('missao_id', toUuid(missaoId));
+  }
+  return query;
+}
 
 export class SupabaseDB {
   public client: SupabaseClient;
@@ -262,13 +280,19 @@ export class SupabaseDB {
     return data || [];
   }
 
+  public async getUsuarioRegionais(): Promise<UsuarioRegional[]> {
+    const { data, error } = await this.client.from('usuario_regionais').select('*');
+    if (error) throw error;
+    return data || [];
+  }
+
   public async checkAdminAccess(email: string): Promise<UsuarioAdmin | null> {
     const { data, error } = await this.client.from('usuarios_admin').select('*').eq('email', email).maybeSingle();
     if (error) return null;
     return data;
   }
 
-  public async createUsuarioAdmin(email: string, nivel_acesso: 'super_admin' | 'admin', criado_por: string): Promise<UsuarioAdmin> {
+  public async createUsuarioAdmin(email: string, nivel_acesso: NivelAcesso, criado_por: string): Promise<UsuarioAdmin> {
     const { data, error } = await this.client.from('usuarios_admin').insert([{
       email,
       nivel_acesso,
@@ -278,7 +302,7 @@ export class SupabaseDB {
     return data;
   }
 
-  public async updateUsuarioAdminRole(id: string, nivel_acesso: 'super_admin' | 'admin'): Promise<UsuarioAdmin> {
+  public async updateUsuarioAdminRole(id: string, nivel_acesso: NivelAcesso): Promise<UsuarioAdmin> {
     const { data, error } = await this.client.from('usuarios_admin').update({ nivel_acesso }).eq('id', toUuid(id)).select().single();
     if (error) throw error;
     return data;
@@ -304,12 +328,25 @@ export class SupabaseDB {
     }
   }
 
-  // === SCOPED GETTERS ===
-  public async getBenfeitores(missaoId: string): Promise<Benfeitor[]> {
-    let query = this.client.from('benfeitores').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
+  public async setUsuarioRegionais(email: string, regionalIds: string[]): Promise<void> {
+    // Apaga vínculos antigos
+    await this.client.from('usuario_regionais').delete().eq('usuario_email', email);
+
+    // Insere novos
+    if (regionalIds && regionalIds.length > 0) {
+      const inserts = regionalIds.map(rId => ({
+        usuario_email: email,
+        regional_id: toUuid(rId)
+      }));
+      const { error } = await this.client.from('usuario_regionais').insert(inserts);
+      if (error) throw error;
     }
+  }
+
+  // === SCOPED GETTERS ===
+  public async getBenfeitores(missaoId: MissaoFilter): Promise<Benfeitor[]> {
+    let query = this.client.from('benfeitores').select('*');
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('nome', { ascending: true });
     if (error) throw error;
     return data || [];
@@ -321,11 +358,9 @@ export class SupabaseDB {
     return data || [];
   }
 
-  public async getBenfeitorias(missaoId: string): Promise<Benfeitoria[]> {
+  public async getBenfeitorias(missaoId: MissaoFilter): Promise<Benfeitoria[]> {
     let query = this.client.from('benfeitorias').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
     return (data || []).map(b => ({
@@ -334,81 +369,65 @@ export class SupabaseDB {
     }));
   }
 
-  public async getInteracoes(missaoId: string): Promise<Interacao[]> {
+  public async getInteracoes(missaoId: MissaoFilter): Promise<Interacao[]> {
     let query = this.client.from('interacoes').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getOracoes(missaoId: string): Promise<Oracao[]> {
+  public async getOracoes(missaoId: MissaoFilter): Promise<Oracao[]> {
     let query = this.client.from('oracoes').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getMensagens(missaoId: string): Promise<MensagemPadrao[]> {
+  public async getMensagens(missaoId: MissaoFilter): Promise<MensagemPadrao[]> {
     let query = this.client.from('mensagens_padrao').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('titulo');
     if (error) throw error;
     return data || [];
   }
 
-  public async getMembros(missaoId: string): Promise<MembroObra[]> {
+  public async getMembros(missaoId: MissaoFilter): Promise<MembroObra[]> {
     let query = this.client.from('membros_obra').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('nome');
     if (error) throw error;
     return data || [];
   }
 
-  public async getNotificacoes(missaoId: string): Promise<NotificacaoPendente[]> {
+  public async getNotificacoes(missaoId: MissaoFilter): Promise<NotificacaoPendente[]> {
     let query = this.client.from('notificacoes_pendentes').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data_gatilho', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getEnvios(missaoId: string): Promise<EnvioMensal[]> {
+  public async getEnvios(missaoId: MissaoFilter): Promise<EnvioMensal[]> {
     let query = this.client.from('envios_mensais').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data_envio', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getCampanhas(missaoId: string): Promise<CampanhaPromocao[]> {
+  public async getCampanhas(missaoId: MissaoFilter): Promise<CampanhaPromocao[]> {
     let query = this.client.from('campanhas_promocao').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('nome');
     if (error) throw error;
     return data || [];
   }
 
-  public async getConversoes(missaoId: string): Promise<CampanhaConversao[]> {
+  public async getConversoes(missaoId: MissaoFilter): Promise<CampanhaConversao[]> {
     let query = this.client.from('campanha_conversoes').select('*');
-    if (missaoId && missaoId !== 'all') {
-      query = query.eq('missao_id', toUuid(missaoId));
-    }
+    query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query;
     if (error) throw error;
     return data || [];
@@ -685,7 +704,13 @@ export class SupabaseDB {
   }
 
   // === AUTOMATIC NOTIFICATIONS OF ANNIVERSARY ===
-  public async gerarNotificacoesAniversario(missaoId: string): Promise<void> {
+  public async gerarNotificacoesAniversario(missaoId: MissaoFilter): Promise<void> {
+    if (Array.isArray(missaoId)) {
+      for (const mId of missaoId) {
+        await this.gerarNotificacoesAniversario(mId);
+      }
+      return;
+    }
     if (!missaoId || missaoId === 'all') return;
     const hoje = new Date();
     const mesHoje = hoje.getMonth() + 1;
@@ -729,7 +754,7 @@ export class SupabaseDB {
   }
 
   // === STATS DO DASHBOARD ===
-  public async getDashboardStats(missaoId: string): Promise<DashboardStats> {
+  public async getDashboardStats(missaoId: MissaoFilter): Promise<DashboardStats> {
     const benfeitores = await this.getBenfeitores(missaoId);
     const benfeitorias = await this.getBenfeitorias(missaoId);
     const tipos = await this.getTipos();
