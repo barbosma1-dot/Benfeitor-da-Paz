@@ -161,6 +161,7 @@ export default function App() {
   };
 
   const handleDevLogin = async () => {
+    setApiError(null);
     setIsCheckingAuth(true);
     const token = 'dev-token-barbosma1';
     const email = 'barbosma1@gmail.com';
@@ -172,6 +173,7 @@ export default function App() {
   };
 
   const handleGoogleLogin = async () => {
+    setApiError(null);
     try {
       await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -647,6 +649,16 @@ export default function App() {
               Faça login para gerenciar benfeitores, doações, partilhas e interações específicas da sua missão.
             </p>
           </div>
+
+          {apiError && (
+            <div className="p-3.5 bg-rose-50 border border-rose-150 rounded-2xl text-rose-800 text-xs text-left leading-relaxed flex items-start gap-2.5 animate-fade-in shadow-xs">
+              <ShieldAlert className="w-4.5 h-4.5 text-rose-500 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold text-rose-900 mb-0.5">Erro de Autenticação:</p>
+                <p className="text-[11px] text-rose-700">{apiError}</p>
+              </div>
+            </div>
+          )}
 
           {/* Botões de Acesso */}
           <div className="space-y-3 pt-2">
