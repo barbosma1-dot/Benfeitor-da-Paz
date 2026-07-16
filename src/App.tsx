@@ -124,9 +124,15 @@ export default function App() {
 
   const verifyBackendAuth = async (token: string) => {
     try {
+      // Trava-de-segurança: se o backend (ou o Supabase, caso esteja pausado/lento)
+      // não responder em 15s, cancela a chamada em vez de travar a tela para sempre.
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       const res = await fetch('/api/auth', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal: controller.signal,
       });
+      clearTimeout(timeoutId);
       if (res.ok) {
         const data = await res.json();
         setUserRole(data.nivel_acesso);
@@ -150,7 +156,11 @@ export default function App() {
       }
     } catch (e: any) {
       console.error('Erro ao verificar backend auth:', e);
-      setApiError(e.message || 'Erro de rede ao conectar com o gateway de API.');
+      if (e?.name === 'AbortError') {
+        setApiError('O servidor demorou demais para responder. Verifique se o projeto Supabase não está pausado (Settings > General no painel do Supabase) e tente novamente.');
+      } else {
+        setApiError(e.message || 'Erro de rede ao conectar com o gateway de API.');
+      }
       setIsAuthenticated(false);
     } finally {
       setIsCheckingAuth(false);
