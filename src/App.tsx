@@ -19,7 +19,8 @@ import { supabase } from './lib/supabaseClient.js';
 // Importar tipos
 import { 
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, 
-  Oracao, MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, DashboardStats 
+  Oracao, MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, DashboardStats,
+  NivelAcesso
 } from './types.js';
 
 type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'admin';
@@ -35,7 +36,7 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string>('');
-  const [userRole, setUserRole] = useState<'admin' | 'super_admin'>('admin');
+  const [userRole, setUserRole] = useState<NivelAcesso>('resp_missao');
   const [userMissoes, setUserMissoes] = useState<any[]>([]);
   const [selectedMissaoId, setSelectedMissaoId] = useState<string>('');
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -139,7 +140,8 @@ export default function App() {
         setUserMissoes(data.missoes || []);
         
         const savedMissaoId = localStorage.getItem('shalom_selected_missao_id');
-        const isSavedValid = data.missoes.some((m: any) => m.id === savedMissaoId) || (data.nivel_acesso === 'super_admin' && savedMissaoId === 'all');
+        const canUseAll = data.nivel_acesso === 'super_admin' || data.nivel_acesso === 'coord_regional';
+        const isSavedValid = data.missoes.some((m: any) => m.id === savedMissaoId) || (canUseAll && savedMissaoId === 'all');
         
         if (savedMissaoId && isSavedValid) {
           setSelectedMissaoId(savedMissaoId);
@@ -187,7 +189,7 @@ export default function App() {
     await supabase.auth.signOut().catch(() => {});
     setSessionToken(null);
     setUserEmail('');
-    setUserRole('admin');
+    setUserRole('resp_missao');
     setUserMissoes([]);
     setSelectedMissaoId('');
     setIsAuthenticated(false);
@@ -616,7 +618,7 @@ export default function App() {
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
-    ...(userRole === 'super_admin' || userRole === 'admin' ? [{ id: 'admin', label: 'Painel de Administração', icon: Shield }] : [])
+    { id: 'admin', label: 'Painel de Administração', icon: Shield }
   ];
 
   if (isCheckingAuth) {
@@ -761,7 +763,7 @@ export default function App() {
               <h4 className="text-xs font-bold text-neutral-200 font-sans truncate" title={userEmail}>{userEmail || 'Secretaria'}</h4>
               <p className="text-[10px] text-emerald-500 font-medium flex items-center gap-1 font-sans">
                 <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-                {userRole === 'super_admin' ? 'Super Admin' : 'Admin'}
+                {userRole === 'super_admin' ? 'Super Admin' : userRole === 'coord_regional' ? 'Coord. Regional' : 'Resp. Missão'}
               </p>
             </div>
           </div>
@@ -848,8 +850,10 @@ export default function App() {
                   }}
                   className="bg-transparent border-none text-xs font-bold text-gray-800 focus:outline-hidden cursor-pointer pr-1"
                 >
-                  {userRole === 'super_admin' && (
-                    <option value="all">Todas as Missões (Consolidado)</option>
+                  {(userRole === 'super_admin' || userRole === 'coord_regional') && (
+                    <option value="all">
+                      {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
+                    </option>
                   )}
                   {userMissoes.map(m => (
                     <option key={m.id} value={m.id}>{m.nome} ({m.estado})</option>
