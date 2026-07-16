@@ -152,10 +152,12 @@ export interface Missao {
   criado_em?: string;
 }
 
+export type NivelAcesso = 'super_admin' | 'coord_regional' | 'resp_missao';
+
 export interface UsuarioAdmin {
   id: string;
   email: string;
-  nivel_acesso: 'super_admin' | 'admin';
+  nivel_acesso: NivelAcesso;
   criado_por?: string;
   criado_em?: string;
 }
@@ -166,3 +168,10 @@ export interface UsuarioMissao {
   missao_id: string;
 }
 
+// Vínculo de um Coordenador Regional a uma ou mais Regionais.
+// Um coord_regional enxerga automaticamente todas as missões de suas regionais vinculadas.
+export interface UsuarioRegional {
+  id: string;
+  usuario_email: string;
+  regional_id: string;
+}
