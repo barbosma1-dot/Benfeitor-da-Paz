@@ -66,9 +66,9 @@ export default function App() {
 
   // Wrapper seguro de API com injeção de token e missão ativa
   const apiFetch = async (url: string, options: RequestInit = {}) => {
-    const token = sessionToken || 'dev-token-barbosma1';
+    const token = sessionToken;
     const headers = {
-      'Authorization': `Bearer ${token}`,
+      'Authorization': `Bearer ${token || ''}`,
       'X-Missao-Id': selectedMissaoId || '',
       ...(options.headers || {})
     };
@@ -88,16 +88,7 @@ export default function App() {
           setIsAuthenticated(true);
           await verifyBackendAuth(session.access_token);
         } else {
-          const devToken = localStorage.getItem('shalom_dev_token');
-          const devEmail = localStorage.getItem('shalom_dev_email');
-          if (devToken && devEmail) {
-            setSessionToken(devToken);
-            setUserEmail(devEmail);
-            setIsAuthenticated(true);
-            await verifyBackendAuth(devToken);
-          } else {
-            setIsCheckingAuth(false);
-          }
+          setIsCheckingAuth(false);
         }
       } catch (e) {
         console.error('Erro ao verificar sessão Supabase:', e);
@@ -114,9 +105,7 @@ export default function App() {
         setIsAuthenticated(true);
         await verifyBackendAuth(session.access_token);
       } else {
-        if (!localStorage.getItem('shalom_dev_token')) {
-          handleLogout();
-        }
+        handleLogout();
       }
     });
 
@@ -160,18 +149,6 @@ export default function App() {
     }
   };
 
-  const handleDevLogin = async () => {
-    setApiError(null);
-    setIsCheckingAuth(true);
-    const token = 'dev-token-barbosma1';
-    const email = 'barbosma1@gmail.com';
-    localStorage.setItem('shalom_dev_token', token);
-    localStorage.setItem('shalom_dev_email', email);
-    setSessionToken(token);
-    setUserEmail(email);
-    await verifyBackendAuth(token);
-  };
-
   const handleGoogleLogin = async () => {
     setApiError(null);
     try {
@@ -188,8 +165,6 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem('shalom_dev_token');
-    localStorage.removeItem('shalom_dev_email');
     localStorage.removeItem('shalom_selected_missao_id');
     await supabase.auth.signOut().catch(() => {});
     setSessionToken(null);
@@ -574,12 +549,19 @@ export default function App() {
     try {
       const res = await apiFetch('/api/membros/sync', { method: 'POST' });
       if (res.ok) {
-        const novosMembros = await res.json();
-        setMembros(novosMembros);
+        const resultado = await res.json();
+        setMembros(resultado.membros || []);
+        
         // recarregar também notificações que podem ter sido geradas
         const resNot = await apiFetch('/api/notificacoes');
         setNotificacoes(await resNot.json());
-        alert('Sincronização com wopsh concluída com sucesso! 5 membros importados e integrados.');
+        
+        const count = resultado.count ?? (resultado.membros?.length || 0);
+        if (resultado.simulado) {
+          alert(`Sincronização simulada concluída! ${count} membros importados e integrados com dados fictícios de exemplo (pois a URL da API do Wopsh está vazia ou contém "example.com").`);
+        } else {
+          alert(`Sincronização concluída com sucesso! ${count} membros sincronizados da API real do Wopsh.`);
+        }
       }
     } catch (e) {
       console.error(e);
@@ -664,30 +646,11 @@ export default function App() {
           <div className="space-y-3 pt-2">
             <button
               onClick={handleGoogleLogin}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition-all cursor-pointer shadow-xs active:scale-[0.99]"
+              className="w-full flex items-center justify-center gap-2 py-3.5 px-4 bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition-all cursor-pointer shadow-xs active:scale-[0.99]"
             >
               <LogIn className="w-4 h-4 text-gray-500" />
               Entrar com Conta Google
             </button>
-
-            <div className="relative flex py-2 items-center">
-              <div className="flex-grow border-t border-gray-150"></div>
-              <span className="flex-shrink mx-4 text-[9px] text-gray-400 font-bold uppercase tracking-wider">ou use bypass para desenvolvimento</span>
-              <div className="flex-grow border-t border-gray-150"></div>
-            </div>
-
-            <button
-              onClick={handleDevLogin}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-yellow-500 hover:bg-yellow-600 text-neutral-950 font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer active:scale-[0.99]"
-            >
-              <Shield className="w-4 h-4 text-neutral-950" />
-              Entrar como Super Admin (barbosma1@gmail.com)
-            </button>
-          </div>
-
-          <div className="bg-yellow-50/50 p-4 rounded-xl border border-yellow-100/50 text-[10px] text-yellow-800 text-left leading-normal space-y-1">
-            <p className="font-bold">Aviso do AI Studio Sandbox:</p>
-            <p>O botão de Super Admin permite simular o login do proprietário sem redirecionar fora da janela ou sofrer bloqueios no iframe do navegador.</p>
           </div>
         </div>
       </div>

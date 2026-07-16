@@ -53,23 +53,20 @@ export async function onRequest(context: { request: Request; env: Env; params: {
   let email = '';
 
   try {
-    // Fallback de desenvolvedor para facilitar testes no AI Studio se o usuário ainda não tiver configurado o Google login
-    if (token === 'dev-token-barbosma1' || token === 'undefined' || !token) {
-      email = 'barbosma1@gmail.com';
-    } else {
-      const { data: { user }, error: userError } = await db.client.auth.getUser(token);
-      if (userError || !user) {
-        return new Response(
-          JSON.stringify({ error: 'Sessão inválida ou expirada. Reconecte-se com sua conta Google.' }),
-          { status: 401, headers }
-        );
-      }
-      email = user.email || '';
+    const { data: { user }, error: userError } = await db.client.auth.getUser(token);
+    if (userError || !user) {
+      return new Response(
+        JSON.stringify({ error: 'Sessão inválida ou expirada. Reconecte-se com sua conta Google.' }),
+        { status: 401, headers }
+      );
     }
+    email = user.email || '';
   } catch (e: any) {
-    // Se falhar o getUser (ex: chaves do Supabase sem Auth configurado), tenta fallback
     console.error('Erro na validação do token:', e);
-    email = 'barbosma1@gmail.com'; // Fallback seguro para o email do proprietário em desenvolvimento
+    return new Response(
+      JSON.stringify({ error: 'Erro de autenticação no servidor.' }),
+      { status: 401, headers }
+    );
   }
 
   if (!email) {
@@ -451,7 +448,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         console.log(`[Cloudflare Function] Sincronização de membros na missão ${targetMissaoId}...`);
         
         let membrosExternos = [];
-        const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.includes('example') || settings.wopsh_api_url.includes('pages.dev');
+        const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.trim() === '' || settings.wopsh_api_url.includes('example.com');
 
         if (isMock) {
           membrosExternos = [
@@ -485,7 +482,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
         const synced = await db.syncMembros(targetMissaoId, membrosExternos);
         return new Response(
-          JSON.stringify({ success: true, count: synced.length, membros: synced }),
+          JSON.stringify({ success: true, count: synced.length, membros: synced, simulado: isMock }),
           { headers }
         );
       }
