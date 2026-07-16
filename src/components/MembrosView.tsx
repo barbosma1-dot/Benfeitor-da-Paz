@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Users, RefreshCw, Sparkles, Settings, FileText, 
-  Send, Check, Clock, AlertCircle, Smartphone, Mail, Save, ChevronRight 
+  Send, Check, Clock, AlertCircle, Smartphone, Mail, Save, ChevronRight,
+  FileSpreadsheet
 } from 'lucide-react';
 import { MembroObra, MensagemPadrao, EnvioMensal, Oracao } from '../types.js';
+import { exportToExcel } from '../utils/excel.js';
 
 interface MembrosViewProps {
   membros: MembroObra[];
@@ -104,6 +106,18 @@ export default function MembrosView({
     }
   };
 
+  const handleExportExcel = () => {
+    const dataToExport = membros.map(m => ({
+      'ID': m.id,
+      'Nome': m.nome,
+      'E-mail': m.email || '',
+      'Telefone': m.telefone || '',
+      'ID Externo (Ref)': m.ref_externo_id || '',
+      'Data de Sincronização': m.data_sincronizacao ? new Date(m.data_sincronizacao).toLocaleString('pt-BR') : ''
+    }));
+    exportToExcel(dataToExport, `Membros_Shalom_${new Date().toISOString().split('T')[0]}`, 'Membros');
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in h-[calc(100vh-120px)] overflow-hidden font-sans">
       
@@ -116,13 +130,22 @@ export default function MembrosView({
             <h2 className="text-sm font-semibold text-gray-900 tracking-tight flex items-center gap-1.5">
               <Users className="w-4 h-4 text-yellow-500" /> Membros da Obra ({membros.length})
             </h2>
-            <button
-              onClick={onSyncMembros}
-              disabled={loading}
-              className="bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 text-yellow-700 font-bold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Sincronizar
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={handleExportExcel}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-1.5 px-2.5 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-xs"
+                title="Exportar Membros para Excel"
+              >
+                <FileSpreadsheet className="w-3 h-3" /> Exportar
+              </button>
+              <button
+                onClick={onSyncMembros}
+                disabled={loading}
+                className="bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 text-yellow-700 font-bold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Sincronizar
+              </button>
+            </div>
           </div>
 
           {/* Abas */}

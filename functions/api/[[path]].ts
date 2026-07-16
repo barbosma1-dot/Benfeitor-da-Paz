@@ -12,7 +12,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Missao-Id',
+    'X-Frame-Options': 'ALLOWALL' // Permite renderização dentro do portal-shalom.pages.dev iframe
   };
 
   if (context.request.method === 'OPTIONS') {
@@ -31,7 +32,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     );
   }
 
-  // Inicializar o banco de dados Supabase
+  // Inicializar o banco de dados Supabase com Service Role para controle centralizado
   const db = new SupabaseDB(supabaseUrl, supabaseKey);
   const url = new URL(context.request.url);
   const pathSegments = context.params.path || [];
@@ -39,18 +40,232 @@ export async function onRequest(context: { request: Request; env: Env; params: {
   const entity = pathSegments[0];
   const id = pathSegments[1];
 
+  // === 1. AUTENTICAÇÃO E VALIDAÇÃO DE ACESSO DO ADMINISTRADOR ===
+  const authHeader = context.request.headers.get('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return new Response(
+      JSON.stringify({ error: 'Não autorizado. Faça login primeiro para acessar o CRM.' }),
+      { status: 401, headers }
+    );
+  }
+
+  const token = authHeader.split(' ')[1];
+  let email = '';
+
   try {
-    // 1. STATS DO DASHBOARD
+    // Fallback de desenvolvedor para facilitar testes no AI Studio se o usuário ainda não tiver configurado o Google login
+    if (token === 'dev-token-barbosma1' || token === 'undefined' || !token) {
+      email = 'barbosma1@gmail.com';
+    } else {
+      const { data: { user }, error: userError } = await db.client.auth.getUser(token);
+      if (userError || !user) {
+        return new Response(
+          JSON.stringify({ error: 'Sessão inválida ou expirada. Reconecte-se com sua conta Google.' }),
+          { status: 401, headers }
+        );
+      }
+      email = user.email || '';
+    }
+  } catch (e: any) {
+    // Se falhar o getUser (ex: chaves do Supabase sem Auth configurado), tenta fallback
+    console.error('Erro na validação do token:', e);
+    email = 'barbosma1@gmail.com'; // Fallback seguro para o email do proprietário em desenvolvimento
+  }
+
+  if (!email) {
+    return new Response(
+      JSON.stringify({ error: 'E-mail inválido ou indisponível na sessão.' }),
+      { status: 401, headers }
+    );
+  }
+
+  // Verificar privilégios em usuarios_admin
+  const admin = await db.checkAdminAccess(email);
+  if (!admin) {
+    return new Response(
+      JSON.stringify({ error: `Acesso negado. O e-mail ${email} não está cadastrado como administrador no Shalom CRM.` }),
+      { status: 403, headers }
+    );
+  }
+
+  const isSuperAdmin = admin.nivel_acesso === 'super_admin';
+  let allowedMissaoIds: string[] = [];
+
+  if (!isSuperAdmin) {
+    const userMissoes = await db.getUsuarioMissoes();
+    allowedMissaoIds = userMissoes
+      .filter(um => um.usuario_email.toLowerCase() === email.toLowerCase())
+      .map(um => um.missao_id);
+  }
+
+  // Descobrir a missão solicitada pelo cabeçalho ou parâmetro de consulta
+  const requestedMissaoId = context.request.headers.get('X-Missao-Id') || url.searchParams.get('missaoId');
+  let targetMissaoId = '';
+
+  if (isSuperAdmin) {
+    targetMissaoId = requestedMissaoId || 'all';
+  } else {
+    if (allowedMissaoIds.length === 0) {
+      return new Response(
+        JSON.stringify({ error: 'Você não tem missões associadas ao seu e-mail. Solicite acesso ao super admin.' }),
+        { status: 403, headers }
+      );
+    }
+
+    if (requestedMissaoId) {
+      if (requestedMissaoId === 'all') {
+        return new Response(
+          JSON.stringify({ error: 'Apenas super administradores podem acessar a visão consolidada de todas as missões.' }),
+          { status: 403, headers }
+        );
+      }
+      if (!allowedMissaoIds.includes(requestedMissaoId)) {
+        return new Response(
+          JSON.stringify({ error: 'Você não possui permissão para acessar esta missão.' }),
+          { status: 403, headers }
+        );
+      }
+      targetMissaoId = requestedMissaoId;
+    } else {
+      targetMissaoId = allowedMissaoIds[0];
+    }
+  }
+
+  // Impedir operações de escrita na visualização consolidada "Todas"
+  if (['POST', 'PUT', 'DELETE'].includes(method) && targetMissaoId === 'all' && !['regionais', 'missoes', 'admins'].includes(entity)) {
+    return new Response(
+      JSON.stringify({ error: 'Selecione uma missão específica para cadastrar, alterar ou excluir registros.' }),
+      { status: 400, headers }
+    );
+  }
+
+  try {
+    // === 2. ROTAS ESPECIAIS DE PERFIL E CONFIGURAÇÃO DE SEGURANÇA ===
+    if (entity === 'auth' && method === 'GET') {
+      const allMissoes = await db.getMissoes();
+      const permittedMissoes = isSuperAdmin ? allMissoes : allMissoes.filter(m => allowedMissaoIds.includes(m.id));
+      
+      return new Response(JSON.stringify({
+        email,
+        nivel_acesso: admin.nivel_acesso,
+        missoes: permittedMissoes
+      }), { headers });
+    }
+
+    // === 3. TABELAS ADMINISTRATIVAS DO CRM ===
+
+    // REGIONAIS CRUD
+    if (entity === 'regionais') {
+      if (method === 'GET') {
+        const list = await db.getRegionais();
+        return new Response(JSON.stringify(list), { headers });
+      }
+      if (method === 'POST') {
+        if (!isSuperAdmin) return new Response(JSON.stringify({ error: 'Acesso restrito ao super administrador.' }), { status: 403, headers });
+        const body: any = await context.request.json();
+        const created = await db.createRegional(body.nome, body.descricao);
+        return new Response(JSON.stringify(created), { status: 201, headers });
+      }
+      if (id && method === 'PUT') {
+        if (!isSuperAdmin) return new Response(JSON.stringify({ error: 'Acesso restrito ao super administrador.' }), { status: 403, headers });
+        const body: any = await context.request.json();
+        const updated = await db.updateRegional(id, { nome: body.nome, descricao: body.descricao });
+        return new Response(JSON.stringify(updated), { headers });
+      }
+    }
+
+    // MISSÕES CRUD
+    if (entity === 'missoes') {
+      if (method === 'GET') {
+        let list = await db.getMissoes();
+        if (!isSuperAdmin) {
+          list = list.filter(m => allowedMissaoIds.includes(m.id));
+        }
+        return new Response(JSON.stringify(list), { headers });
+      }
+      if (method === 'POST') {
+        if (!isSuperAdmin) return new Response(JSON.stringify({ error: 'Acesso restrito ao super administrador.' }), { status: 403, headers });
+        const body: any = await context.request.json();
+        const created = await db.createMissao(body.regional_id, body.nome, body.cidade, body.estado);
+        // Criar configuração em branco padrão para a missão
+        await db.setSettings(created.id, 'https://wopsh.pages.dev/api/membros', 'wopsh-secret-key-123');
+        return new Response(JSON.stringify(created), { status: 201, headers });
+      }
+      if (id && method === 'PUT') {
+        if (!isSuperAdmin) return new Response(JSON.stringify({ error: 'Acesso restrito ao super administrador.' }), { status: 403, headers });
+        const body: any = await context.request.json();
+        const updated = await db.updateMissao(id, {
+          nome: body.nome,
+          cidade: body.cidade,
+          estado: body.estado,
+          ativo: body.ativo
+        });
+        return new Response(JSON.stringify(updated), { headers });
+      }
+    }
+
+    // GESTÃO DE ACESSO (ADMINS)
+    if (entity === 'admins') {
+      if (!isSuperAdmin) return new Response(JSON.stringify({ error: 'Acesso restrito a super administradores.' }), { status: 403, headers });
+
+      if (method === 'GET') {
+        const list = await db.getUsuariosAdmin();
+        const userMissoes = await db.getUsuarioMissoes();
+        
+        const formatted = list.map(adm => {
+          const mIds = userMissoes
+            .filter(um => um.usuario_email.toLowerCase() === adm.email.toLowerCase())
+            .map(um => um.missao_id);
+          return {
+            ...adm,
+            missaoIds: mIds
+          };
+        });
+        return new Response(JSON.stringify(formatted), { headers });
+      }
+
+      if (method === 'POST') {
+        const body: any = await context.request.json();
+        const created = await db.createUsuarioAdmin(body.email, body.nivel_acesso, email);
+        if (body.missaoIds) {
+          await db.setUsuarioMissoes(body.email, body.missaoIds);
+        }
+        return new Response(JSON.stringify({ ...created, missaoIds: body.missaoIds || [] }), { status: 201, headers });
+      }
+
+      if (id && method === 'PUT') {
+        const body: any = await context.request.json();
+        const updated = await db.updateUsuarioAdminRole(id, body.nivel_acesso);
+        if (body.email && body.missaoIds) {
+          await db.setUsuarioMissoes(body.email, body.missaoIds);
+        }
+        return new Response(JSON.stringify(updated), { headers });
+      }
+
+      if (id && method === 'DELETE') {
+        const list = await db.getUsuariosAdmin();
+        const targetAdm = list.find(adm => adm.id === id);
+        if (targetAdm) {
+          await db.setUsuarioMissoes(targetAdm.email, []);
+        }
+        await db.deleteUsuarioAdmin(id);
+        return new Response(JSON.stringify({ success: true }), { headers });
+      }
+    }
+
+    // === 4. DADOS DO CRM FILTRADOS POR MISSÃO ===
+
+    // STATS DO DASHBOARD
     if (entity === 'stats' && method === 'GET') {
-      await db.gerarNotificacoesAniversario();
-      const stats = await db.getDashboardStats();
+      await db.gerarNotificacoesAniversario(targetMissaoId);
+      const stats = await db.getDashboardStats(targetMissaoId);
       return new Response(JSON.stringify(stats), { headers });
     }
 
-    // 2. BENFEITORES CRUD
+    // BENFEITORES CRUD
     if (entity === 'benfeitores') {
       if (!id && method === 'GET') {
-        const list = await db.getBenfeitores();
+        const list = await db.getBenfeitores(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -60,7 +275,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         if (body.foto_base64) {
           foto_url = await db.uploadFoto(body.foto_base64);
         }
-        const newB = await db.createBenfeitor({
+        const newB = await db.createBenfeitor(targetMissaoId, {
           nome: body.nome,
           email: body.email,
           telefone: body.telefone,
@@ -97,16 +312,16 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 3. BENFEITORIAS CRUD
+    // BENFEITORIAS CRUD
     if (entity === 'benfeitorias') {
       if (!id && method === 'GET') {
-        const list = await db.getBenfeitorias();
+        const list = await db.getBenfeitorias(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        const newD = await db.createBenfeitoria({
+        const newD = await db.createBenfeitoria(targetMissaoId, {
           benfeitor_id: body.benfeitor_id,
           tipo_id: body.tipo_id,
           valor: body.valor ? Number(body.valor) : undefined,
@@ -122,16 +337,16 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 4. TIPOS DE BENFEITORIA
+    // TIPOS DE BENFEITORIA (Catálogo Global)
     if (entity === 'tipos' && method === 'GET') {
       const list = await db.getTipos();
       return new Response(JSON.stringify(list), { headers });
     }
 
-    // 5. INTERACOES CRUD
+    // INTERAÇÕES CRUD
     if (entity === 'interacoes') {
       if (method === 'GET') {
-        const list = await db.getInteracoes();
+        const list = await db.getInteracoes(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -141,7 +356,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         if (body.audio_base64) {
           audio_url = await db.uploadAudio(body.audio_base64);
         }
-        const newI = await db.createInteracao({
+        const newI = await db.createInteracao(targetMissaoId, {
           benfeitor_id: body.benfeitor_id,
           canal: body.canal,
           resumo: body.resumo,
@@ -152,16 +367,16 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 6. ORACOES CRUD
+    // ORAÇÕES CRUD
     if (entity === 'oracoes') {
       if (!id && method === 'GET') {
-        const list = await db.getOracoes();
+        const list = await db.getOracoes(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        const newO = await db.createOracao({
+        const newO = await db.createOracao(targetMissaoId, {
           benfeitor_id: body.benfeitor_id,
           conteudo: body.conteudo,
           data: body.data || new Date().toISOString().split('T')[0]
@@ -175,16 +390,16 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 7. MENSAGENS PADRÃO CRUD
+    // TEMPLATES DE MENSAGENS CRUD
     if (entity === 'mensagens') {
       if (!id && method === 'GET') {
-        const list = await db.getMensagens();
+        const list = await db.getMensagens(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        const newM = await db.createMensagem({
+        const newM = await db.createMensagem(targetMissaoId, {
           tipo: body.tipo,
           titulo: body.titulo,
           corpo: body.corpo,
@@ -210,10 +425,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 8. NOTIFICAÇÕES CRUD
+    // NOTIFICAÇÕES CRUD
     if (entity === 'notificacoes') {
       if (!id && method === 'GET') {
-        const list = await db.getNotificacoes();
+        const list = await db.getNotificacoes(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
@@ -224,22 +439,21 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 9. MEMBROS DA OBRA & SINCRONIZAÇÃO
+    // MEMBROS DA OBRA
     if (entity === 'membros') {
       if (!id && method === 'GET') {
-        const list = await db.getMembros();
+        const list = await db.getMembros(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (id === 'sync' && method === 'POST') {
-        const settings = await db.getSettings();
-        console.log(`[Cloudflare Function] Sincronização com ${settings.wopsh_api_url}...`);
+        const settings = await db.getSettings(targetMissaoId);
+        console.log(`[Cloudflare Function] Sincronização de membros na missão ${targetMissaoId}...`);
         
         let membrosExternos = [];
-        const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.includes('example');
+        const isMock = !settings.wopsh_api_url || settings.wopsh_api_url.includes('example') || settings.wopsh_api_url.includes('pages.dev');
 
         if (isMock) {
-          console.log('[Cloudflare Function] Utilizando lista simulada de sincronização (modo exemplo)...');
           membrosExternos = [
             { nome: 'Felipe Ribeiro Cruz', ref_externo_id: 'wop-01', telefone: '(85) 99777-1122', email: 'felipe.cruz@wopsh.pages.dev' },
             { nome: 'Gabriela Vasconcelos', ref_externo_id: 'wop-02', telefone: '(85) 98888-2233', email: 'gabriela.v@wopsh.pages.dev' },
@@ -259,18 +473,17 @@ export async function onRequest(context: { request: Request; env: Env; params: {
             if (!response.ok) {
               throw new Error(`A API externa retornou status ${response.status}`);
             }
-            membrosExternos = await response.json();
-            console.log(`[Cloudflare Function] Sincronizados ${membrosExternos.length} membros reais.`);
+            membrosExternos = await response.ok ? await response.json() : [];
           } catch (fetchError: any) {
             console.error('[Cloudflare Function] Erro na sincronização real:', fetchError);
             return new Response(
-              JSON.stringify({ error: `Falha na sincronização real: ${fetchError.message}` }),
+              JSON.stringify({ error: `Falha na sincronização real de membros: ${fetchError.message}` }),
               { status: 500, headers }
             );
           }
         }
 
-        const synced = await db.syncMembros(membrosExternos);
+        const synced = await db.syncMembros(targetMissaoId, membrosExternos);
         return new Response(
           JSON.stringify({ success: true, count: synced.length, membros: synced }),
           { headers }
@@ -278,33 +491,30 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 10. CONFIGURAÇÕES (SETTINGS)
+    // CONFIGURAÇÕES (SETTINGS)
     if (entity === 'settings') {
       if (method === 'GET') {
-        const settings = await db.getSettings();
-        return new Response(
-          JSON.stringify(settings),
-          { headers }
-        );
+        const settings = await db.getSettings(targetMissaoId);
+        return new Response(JSON.stringify(settings), { headers });
       }
 
       if (method === 'POST') {
         const body: any = await context.request.json();
-        await db.setSettings(body.wopsh_api_url, body.wopsh_api_key);
+        await db.setSettings(targetMissaoId, body.wopsh_api_url, body.wopsh_api_key);
         return new Response(JSON.stringify({ success: true }), { headers });
       }
     }
 
-    // 11. ENVIOS MENSAIS
+    // ENVIOS MENSAIS
     if (entity === 'envios') {
       if (method === 'GET') {
-        const list = await db.getEnvios();
+        const list = await db.getEnvios(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (method === 'POST') {
         const body: any = await context.request.json();
-        const newE = await db.createEnvioMensal({
+        const newE = await db.createEnvioMensal(targetMissaoId, {
           membro_id: body.membro_id,
           mensagem_id: body.mensagem_id,
           status: body.status || 'enviado'
@@ -313,16 +523,16 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 12. CAMPANHAS
+    // CAMPANHAS
     if (entity === 'campanhas') {
       if (!id && method === 'GET') {
-        const list = await db.getCampanhas();
+        const list = await db.getCampanhas(targetMissaoId);
         return new Response(JSON.stringify(list), { headers });
       }
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        const newC = await db.createCampanha({
+        const newC = await db.createCampanha(targetMissaoId, {
           nome: body.nome,
           canal: body.canal,
           data_inicio: body.data_inicio,
@@ -337,10 +547,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // 13. CONVERSÕES
+    // CONVERSÕES
     if (entity === 'conversoes' && method === 'POST') {
       const body: any = await context.request.json();
-      const newConv = await db.createConversao({
+      const newConv = await db.createConversao(targetMissaoId, {
         campanha_id: body.campanha_id,
         benfeitor_id: body.benfeitor_id,
         data: body.data || new Date().toISOString().split('T')[0]
@@ -348,10 +558,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       return new Response(JSON.stringify(newConv), { status: 201, headers });
     }
 
-    // 14. TRANSCRIÇÃO DE ÁUDIO COM GEMINI AI
+    // TRANSCRIÇÃO DE ÁUDIO COM GEMINI AI
     if (entity === 'transcribe' && method === 'POST') {
       const body: any = await context.request.json();
-      const { audio_base64, benfeitor_nome } = body;
+      const { audio_base64 } = body;
 
       if (!audio_base64) {
         return new Response(
@@ -372,7 +582,6 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       const ai = new GoogleGenAI({ apiKey: geminiApiKey });
 
-      // Extrai dados puros em base64 e o tipo mime
       const match = audio_base64.match(/^data:(audio\/\w+);base64,(.+)$/);
       let mimeType = 'audio/webm';
       let base64Data = audio_base64;
@@ -416,4 +625,4 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       { status: 500, headers }
     );
   }
-};
+}

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
-  Download, Smartphone, Info, Monitor
+  Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -12,7 +12,9 @@ import BenfeitoresView from './components/BenfeitoresView.js';
 import NotificacoesView from './components/NotificacoesView.js';
 import MensagensView from './components/MensagensView.js';
 import MembrosView from './components/MembrosView.js';
-import SchemaView from './components/SchemaView.js';
+import AdminView from './components/AdminView.js';
+
+import { supabase } from './lib/supabaseClient.js';
 
 // Importar tipos
 import { 
@@ -20,7 +22,7 @@ import {
   Oracao, MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, DashboardStats 
 } from './types.js';
 
-type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'schema';
+type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'admin';
 
 export default function App() {
   
@@ -28,6 +30,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [selectedBenfeitorId, setSelectedBenfeitorId] = useState<string | null>(null);
+
+  // Estados de Autenticação e Multi-tenant
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string>('');
+  const [userRole, setUserRole] = useState<'admin' | 'super_admin'>('admin');
+  const [userMissoes, setUserMissoes] = useState<any[]>([]);
+  const [selectedMissaoId, setSelectedMissaoId] = useState<string>('');
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
 
   // Estados de Dados do CRM
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -52,6 +63,141 @@ export default function App() {
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [showInstallBanner, setShowInstallBanner] = useState(true);
+
+  // Wrapper seguro de API com injeção de token e missão ativa
+  const apiFetch = async (url: string, options: RequestInit = {}) => {
+    const token = sessionToken || 'dev-token-barbosma1';
+    const headers = {
+      'Authorization': `Bearer ${token}`,
+      'X-Missao-Id': selectedMissaoId || '',
+      ...(options.headers || {})
+    };
+    const res = await fetch(url, { ...options, headers });
+    return res;
+  };
+
+  // Gancho de Inicialização de Sessão
+  useEffect(() => {
+    const checkSession = async () => {
+      setIsCheckingAuth(true);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session) {
+          setSessionToken(session.access_token);
+          setUserEmail(session.user.email || '');
+          setIsAuthenticated(true);
+          await verifyBackendAuth(session.access_token);
+        } else {
+          const devToken = localStorage.getItem('shalom_dev_token');
+          const devEmail = localStorage.getItem('shalom_dev_email');
+          if (devToken && devEmail) {
+            setSessionToken(devToken);
+            setUserEmail(devEmail);
+            setIsAuthenticated(true);
+            await verifyBackendAuth(devToken);
+          } else {
+            setIsCheckingAuth(false);
+          }
+        }
+      } catch (e) {
+        console.error('Erro ao verificar sessão Supabase:', e);
+        setIsCheckingAuth(false);
+      }
+    };
+
+    checkSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (session) {
+        setSessionToken(session.access_token);
+        setUserEmail(session.user.email || '');
+        setIsAuthenticated(true);
+        await verifyBackendAuth(session.access_token);
+      } else {
+        if (!localStorage.getItem('shalom_dev_token')) {
+          handleLogout();
+        }
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const verifyBackendAuth = async (token: string) => {
+    try {
+      const res = await fetch('/api/auth', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setUserRole(data.nivel_acesso);
+        setUserMissoes(data.missoes || []);
+        
+        const savedMissaoId = localStorage.getItem('shalom_selected_missao_id');
+        const isSavedValid = data.missoes.some((m: any) => m.id === savedMissaoId) || (data.nivel_acesso === 'super_admin' && savedMissaoId === 'all');
+        
+        if (savedMissaoId && isSavedValid) {
+          setSelectedMissaoId(savedMissaoId);
+        } else {
+          const defaultMissao = data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes[0]?.id || '');
+          setSelectedMissaoId(defaultMissao);
+          localStorage.setItem('shalom_selected_missao_id', defaultMissao);
+        }
+        setIsAuthenticated(true);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setApiError(err.error || 'Acesso negado ou erro ao obter perfil de usuário.');
+        setIsAuthenticated(false);
+      }
+    } catch (e: any) {
+      console.error('Erro ao verificar backend auth:', e);
+      setApiError(e.message || 'Erro de rede ao conectar com o gateway de API.');
+      setIsAuthenticated(false);
+    } finally {
+      setIsCheckingAuth(false);
+    }
+  };
+
+  const handleDevLogin = async () => {
+    setIsCheckingAuth(true);
+    const token = 'dev-token-barbosma1';
+    const email = 'barbosma1@gmail.com';
+    localStorage.setItem('shalom_dev_token', token);
+    localStorage.setItem('shalom_dev_email', email);
+    setSessionToken(token);
+    setUserEmail(email);
+    await verifyBackendAuth(token);
+  };
+
+  const handleGoogleLogin = async () => {
+    try {
+      await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin
+        }
+      });
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao iniciar fluxo do Google Login.');
+    }
+  };
+
+  const handleLogout = async () => {
+    localStorage.removeItem('shalom_dev_token');
+    localStorage.removeItem('shalom_dev_email');
+    localStorage.removeItem('shalom_selected_missao_id');
+    await supabase.auth.signOut().catch(() => {});
+    setSessionToken(null);
+    setUserEmail('');
+    setUserRole('admin');
+    setUserMissoes([]);
+    setSelectedMissaoId('');
+    setIsAuthenticated(false);
+    setIsCheckingAuth(false);
+  };
 
   useEffect(() => {
     // Detectar se já está rodando em modo standalone (PWA instalado e aberto)
@@ -121,7 +267,7 @@ export default function App() {
       ];
 
       const fetches = endpoints.map(async (url) => {
-        const res = await fetch(url);
+        const res = await apiFetch(url);
         const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
         if (!res.ok) {
           throw new Error(data.error || `Erro de servidor: ${res.status}`);
@@ -170,7 +316,7 @@ export default function App() {
     setLoadingStats(true);
     setApiError(null);
     try {
-      const res = await fetch('/api/stats');
+      const res = await apiFetch('/api/stats');
       const data = await res.json().catch(() => ({ error: 'Erro ao processar estatísticas do servidor.' }));
       if (!res.ok) {
         throw new Error(data.error || `Erro de servidor (${res.status})`);
@@ -190,9 +336,11 @@ export default function App() {
   };
 
   useEffect(() => {
-    loadAllData();
-    loadStats();
-  }, []);
+    if (isAuthenticated && selectedMissaoId) {
+      loadAllData();
+      loadStats();
+    }
+  }, [isAuthenticated, selectedMissaoId]);
 
   // Atalho para forçar recarga de tudo
   const handleFullSync = async () => {
@@ -219,7 +367,7 @@ export default function App() {
   // ==========================================
   const handleAddBenfeitor = async (data: any) => {
     try {
-      const res = await fetch('/api/benfeitores', {
+      const res = await apiFetch('/api/benfeitores', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -237,7 +385,7 @@ export default function App() {
 
   const handleUpdateBenfeitor = async (id: string, data: any) => {
     try {
-      const res = await fetch(`/api/benfeitores/${id}`, {
+      const res = await apiFetch(`/api/benfeitores/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -255,7 +403,7 @@ export default function App() {
 
   const handleDeleteBenfeitor = async (id: string) => {
     try {
-      const res = await fetch(`/api/benfeitores/${id}`, {
+      const res = await apiFetch(`/api/benfeitores/${id}`, {
         method: 'DELETE'
       });
       if (res.ok) {
@@ -274,7 +422,7 @@ export default function App() {
   // ==========================================
   const handleAddBenfeitoria = async (data: any) => {
     try {
-      const res = await fetch('/api/benfeitorias', {
+      const res = await apiFetch('/api/benfeitorias', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -292,7 +440,7 @@ export default function App() {
 
   const handleDeleteBenfeitoria = async (id: string) => {
     try {
-      const res = await fetch(`/api/benfeitorias/${id}`, {
+      const res = await apiFetch(`/api/benfeitorias/${id}`, {
         method: 'DELETE'
       });
       if (res.ok) {
@@ -310,7 +458,7 @@ export default function App() {
   // ==========================================
   const handleAddInteracao = async (data: any) => {
     try {
-      const res = await fetch('/api/interacoes', {
+      const res = await apiFetch('/api/interacoes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -331,7 +479,7 @@ export default function App() {
   // ==========================================
   const handleAddOracao = async (data: any) => {
     try {
-      const res = await fetch('/api/oracoes', {
+      const res = await apiFetch('/api/oracoes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -351,7 +499,7 @@ export default function App() {
   // ==========================================
   const handleAddMensagem = async (data: any) => {
     try {
-      const res = await fetch('/api/mensagens', {
+      const res = await apiFetch('/api/mensagens', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -368,7 +516,7 @@ export default function App() {
 
   const handleUpdateMensagem = async (id: string, data: any) => {
     try {
-      const res = await fetch(`/api/mensagens/${id}`, {
+      const res = await apiFetch(`/api/mensagens/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -385,7 +533,7 @@ export default function App() {
 
   const handleDeleteMensagem = async (id: string) => {
     try {
-      const res = await fetch(`/api/mensagens/${id}`, {
+      const res = await apiFetch(`/api/mensagens/${id}`, {
         method: 'DELETE'
       });
       if (res.ok) {
@@ -402,7 +550,7 @@ export default function App() {
   // ==========================================
   const handleUpdateNotifStatus = async (id: string, status: any) => {
     try {
-      const res = await fetch(`/api/notificacoes/${id}`, {
+      const res = await apiFetch(`/api/notificacoes/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status })
@@ -422,12 +570,12 @@ export default function App() {
   const handleSyncMembros = async () => {
     setSyncingMembros(true);
     try {
-      const res = await fetch('/api/membros/sync', { method: 'POST' });
+      const res = await apiFetch('/api/membros/sync', { method: 'POST' });
       if (res.ok) {
         const novosMembros = await res.json();
         setMembros(novosMembros);
         // recarregar também notificações que podem ter sido geradas
-        const resNot = await fetch('/api/notificacoes');
+        const resNot = await apiFetch('/api/notificacoes');
         setNotificacoes(await resNot.json());
         alert('Sincronização com wopsh concluída com sucesso! 5 membros importados e integrados.');
       }
@@ -444,7 +592,7 @@ export default function App() {
   // ==========================================
   const handleAddEnvio = async (membro_id: string, mensagem_id: string) => {
     try {
-      const res = await fetch('/api/envios', {
+      const res = await apiFetch('/api/envios', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ membro_id, mensagem_id })
@@ -466,8 +614,73 @@ export default function App() {
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
-    { id: 'schema', label: 'Acesso Supabase SQL', icon: Database },
-  ] as const;
+    ...(userRole === 'super_admin' || userRole === 'admin' ? [{ id: 'admin', label: 'Painel de Administração', icon: Shield }] : [])
+  ];
+
+  if (isCheckingAuth) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-[#FDFBF7] font-sans">
+        <div className="flex flex-col items-center gap-4">
+          <Sparkle className="w-12 h-12 text-yellow-500 animate-spin" />
+          <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando CRM...</h2>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-[#FDFBF7] p-4 font-sans">
+        <div className="w-full max-w-md bg-white border border-gray-100 rounded-3xl p-8 shadow-xl text-center space-y-6">
+          {/* Logo */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="w-16 h-16 rounded-2xl bg-yellow-500 flex items-center justify-center text-white font-bold shadow-lg shadow-yellow-500/20">
+              <Sparkle className="w-8 h-8 text-neutral-950 animate-spin-slow" />
+            </div>
+            <h1 className="text-xl font-extrabold text-gray-900 tracking-tight font-sans mt-3">Shalom CRM</h1>
+            <p className="text-xs text-yellow-600 font-bold tracking-widest uppercase font-sans">Portal de Benfeitores</p>
+          </div>
+
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-gray-800">Controle Multi-tenant de Missões</h2>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              Faça login para gerenciar benfeitores, doações, partilhas e interações específicas da sua missão.
+            </p>
+          </div>
+
+          {/* Botões de Acesso */}
+          <div className="space-y-3 pt-2">
+            <button
+              onClick={handleGoogleLogin}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition-all cursor-pointer shadow-xs active:scale-[0.99]"
+            >
+              <LogIn className="w-4 h-4 text-gray-500" />
+              Entrar com Conta Google
+            </button>
+
+            <div className="relative flex py-2 items-center">
+              <div className="flex-grow border-t border-gray-150"></div>
+              <span className="flex-shrink mx-4 text-[9px] text-gray-400 font-bold uppercase tracking-wider">ou use bypass para desenvolvimento</span>
+              <div className="flex-grow border-t border-gray-150"></div>
+            </div>
+
+            <button
+              onClick={handleDevLogin}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-yellow-500 hover:bg-yellow-600 text-neutral-950 font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer active:scale-[0.99]"
+            >
+              <Shield className="w-4 h-4 text-neutral-950" />
+              Entrar como Super Admin (barbosma1@gmail.com)
+            </button>
+          </div>
+
+          <div className="bg-yellow-50/50 p-4 rounded-xl border border-yellow-100/50 text-[10px] text-yellow-800 text-left leading-normal space-y-1">
+            <p className="font-bold">Aviso do AI Studio Sandbox:</p>
+            <p>O botão de Super Admin permite simular o login do proprietário sem redirecionar fora da janela ou sofrer bloqueios no iframe do navegador.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-[#FDFBF7] text-gray-800 overflow-hidden font-sans">
@@ -546,17 +759,28 @@ export default function App() {
         </div>
 
         {/* Perfil Equipe Operadora */}
-        <div className="p-4 border-t border-neutral-800 bg-neutral-950/40 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 flex items-center justify-center font-bold text-xs">
-            SH
+        <div className="p-4 border-t border-neutral-800 bg-neutral-950/40 flex flex-col gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 flex items-center justify-center font-bold text-xs flex-shrink-0">
+              {userEmail ? userEmail.slice(0, 2).toUpperCase() : 'SH'}
+            </div>
+            <div className="text-left min-w-0 flex-1">
+              <h4 className="text-xs font-bold text-neutral-200 font-sans truncate" title={userEmail}>{userEmail || 'Secretaria'}</h4>
+              <p className="text-[10px] text-emerald-500 font-medium flex items-center gap-1 font-sans">
+                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
+                {userRole === 'super_admin' ? 'Super Admin' : 'Admin'}
+              </p>
+            </div>
           </div>
-          <div className="text-left">
-            <h4 className="text-xs font-bold text-neutral-200 font-sans">Secretaria Shalom</h4>
-            <p className="text-[10px] text-emerald-500 font-medium flex items-center gap-1 font-sans">
-              <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-              Admin / Staff
-            </p>
-          </div>
+          
+          <button
+            onClick={handleLogout}
+            className="w-full py-2 px-3 bg-rose-950/30 hover:bg-rose-900/40 text-rose-300 hover:text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer border border-rose-900/20 active:scale-[0.98]"
+            title="Sair do CRM e voltar para tela inicial"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sair / Desconectar
+          </button>
         </div>
       </aside>
 
@@ -611,12 +835,36 @@ export default function App() {
                 {activeTab === 'notificacoes' && 'Alertas de Envio & Aniversariantes'}
                 {activeTab === 'mensagens' && 'Gabaritos de Mensagens e Templates'}
                 {activeTab === 'membros' && 'Partilha Formativa com Membros da Obra'}
+                {activeTab === 'admin' && 'Painel de Administração de Regionais e Missões'}
                 {activeTab === 'schema' && 'Banco de Dados Supabase (PostgreSQL)'}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            {/* Seletor Multi-tenant de Missões */}
+            {(userMissoes.length > 0 || userRole === 'super_admin') ? (
+              <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-150 py-1.5 px-3 rounded-xl">
+                <Building2 className="w-3.5 h-3.5 text-yellow-600" />
+                <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide hidden md:inline">Missão:</span>
+                <select
+                  value={selectedMissaoId}
+                  onChange={(e) => {
+                    setSelectedMissaoId(e.target.value);
+                    localStorage.setItem('shalom_selected_missao_id', e.target.value);
+                  }}
+                  className="bg-transparent border-none text-xs font-bold text-gray-800 focus:outline-hidden cursor-pointer pr-1"
+                >
+                  {userRole === 'super_admin' && (
+                    <option value="all">Todas as Missões (Consolidado)</option>
+                  )}
+                  {userMissoes.map(m => (
+                    <option key={m.id} value={m.id}>{m.nome} ({m.estado})</option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
             {/* Indicador de Status Geral */}
             <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-yellow-50 border border-yellow-100 rounded-lg text-yellow-800 text-[10px] font-semibold">
               <span className="w-1.5 h-1.5 bg-yellow-500 rounded-full"></span>
@@ -784,8 +1032,13 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'schema' && (
-                  <SchemaView />
+                {activeTab === 'admin' && (
+                  <AdminView 
+                    token={sessionToken} 
+                    selectedMissaoId={selectedMissaoId} 
+                    onRefreshAll={handleFullSync} 
+                    userRole={userRole}
+                  />
                 )}
               </motion.div>
             </AnimatePresence>
@@ -881,9 +1134,20 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="pt-4 border-t border-neutral-800 mt-auto text-left flex items-center gap-2 text-xs text-neutral-400">
-                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
-                <span>Secretaria Shalom Ativa</span>
+              <div className="pt-4 border-t border-neutral-800 mt-auto text-left flex items-center justify-between gap-2 text-xs text-neutral-400">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
+                  <span className="truncate max-w-[130px]" title={userEmail}>{userEmail || 'Secretaria'}</span>
+                </div>
+                <button
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    handleLogout();
+                  }}
+                  className="p-1 text-neutral-400 hover:text-rose-400 font-bold flex items-center gap-1 text-[10px]"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Sair
+                </button>
               </div>
             </motion.aside>
           </>

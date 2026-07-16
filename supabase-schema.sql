@@ -1,21 +1,239 @@
 -- ==========================================
 -- SCHEMA SQL PARA O CRM DE BENFEITORES (COMUNIDADE SHALOM)
+-- VERSÃO MULTI-TENANT (REGIONAIS -> MISSÕES -> DADOS)
 -- ==========================================
 -- Banco de dados: Supabase (Postgres)
 -- RLS (Row-Level Security) habilitado em todas as tabelas
--- Policies restringindo acesso exclusivamente a usuários autenticados (admin/staff)
+-- Policies baseadas no e-mail do usuário logado (JWT) e nível de acesso
 
--- Habilitar extensão UUID se necessário
+-- Habilitar extensões necessárias
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- 1. TIPOS DE BENFEITORIA
-CREATE TABLE public.tipos_benfeitoria (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    nome TEXT NOT NULL UNIQUE, -- Dinheiro, Alimentos, Materiais, Serviços, Oração
-    created_at TIMESTAMPTZ DEFAULT NOW()
+-- ==========================================
+-- 1. TABELAS DE TENANCY & ACESSO
+-- ==========================================
+
+-- Tabela de Regionais (Agrupamento de Missões)
+CREATE TABLE public.regionais (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    nome TEXT NOT NULL,
+    descricao TEXT,
+    criado_em TIMESTAMPTZ DEFAULT now()
 );
 
--- Inserir os tipos padrão recomendados
+-- Tabela de Missões (Cada cidade/missão Shalom é um Tenant isolado)
+CREATE TABLE public.missoes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    regional_id UUID REFERENCES public.regionais(id) ON DELETE RESTRICT,
+    nome TEXT NOT NULL,              -- ex: "Fortaleza", "Guarulhos"
+    cidade TEXT,
+    estado TEXT,
+    ativo BOOLEAN DEFAULT true,
+    criado_em TIMESTAMPTZ DEFAULT now()
+);
+
+-- Tabela de Controle de Administradores
+CREATE TABLE public.usuarios_admin (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT UNIQUE NOT NULL,
+    nivel_acesso TEXT NOT NULL CHECK (nivel_acesso IN ('super_admin', 'admin')),
+    criado_por TEXT,               -- email de quem concedeu o acesso
+    criado_em TIMESTAMPTZ DEFAULT now()
+);
+
+-- Vinculação de Usuários Administradores Comuns às Missões Permitidas
+CREATE TABLE public.usuario_missoes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    usuario_email TEXT NOT NULL REFERENCES public.usuarios_admin(email) ON DELETE CASCADE,
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    UNIQUE(usuario_email, missao_id)
+);
+
+-- ==========================================
+-- 2. TABELAS GLOBAIS DE APOIO
+-- ==========================================
+
+-- Catálogo global de tipos de benfeitoria (Dinheiro, Alimentos, etc.)
+CREATE TABLE public.tipos_benfeitoria (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    nome TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- ==========================================
+-- 3. TABELAS DE DADOS (ESCOPADAS POR MISSÃO)
+-- ==========================================
+
+-- Benfeitores
+CREATE TYPE status_benfeitor AS ENUM ('ativo', 'inativo');
+
+CREATE TABLE public.benfeitores (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    foto_url TEXT,
+    telefone TEXT,
+    email TEXT,
+    endereco TEXT,
+    data_nascimento DATE,
+    data_cadastro TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status status_benfeitor NOT NULL DEFAULT 'ativo',
+    origem TEXT
+);
+
+-- Benfeitorias (Doações)
+CREATE TABLE public.benfeitorias (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
+    tipo_id UUID NOT NULL REFERENCES public.tipos_benfeitoria(id) ON DELETE RESTRICT,
+    valor NUMERIC(12, 2) CHECK (valor >= 0),
+    descricao TEXT,
+    data DATE NOT NULL DEFAULT CURRENT_DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Interações
+CREATE TYPE canal_interacao AS ENUM ('ligacao', 'presencial', 'whatsapp', 'outro');
+
+CREATE TABLE public.interacoes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
+    data TIMESTAMPTZ NOT NULL DEFAULT now(),
+    canal canal_interacao NOT NULL DEFAULT 'ligacao',
+    resumo TEXT NOT NULL,
+    transcricao_completa TEXT,
+    audio_url TEXT
+);
+
+-- Orações
+CREATE TABLE public.oracoes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
+    conteudo TEXT NOT NULL,
+    data DATE NOT NULL DEFAULT CURRENT_DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Templates de Mensagens Padrão
+CREATE TYPE tipo_mensagem AS ENUM ('aniversario', 'oracao', 'mensal_membro');
+
+CREATE TABLE public.mensagens_padrao (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    tipo tipo_mensagem NOT NULL,
+    titulo TEXT NOT NULL,
+    corpo TEXT NOT NULL,
+    ativo BOOLEAN NOT NULL DEFAULT true
+);
+
+-- Membros da Obra
+CREATE TABLE public.membros_obra (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    ref_externo_id TEXT,
+    telefone TEXT,
+    email TEXT,
+    data_sincronizacao TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(missao_id, ref_externo_id)
+);
+
+-- Notificações Pendentes
+CREATE TYPE status_notificacao AS ENUM ('pendente', 'enviada', 'ignorada');
+
+CREATE TABLE public.notificacoes_pendentes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    benfeitor_id UUID REFERENCES public.benfeitores(id) ON DELETE CASCADE,
+    membro_id UUID REFERENCES public.membros_obra(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL,
+    data_gatilho DATE NOT NULL DEFAULT CURRENT_DATE,
+    status status_notificacao NOT NULL DEFAULT 'pendente',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Envios Mensais
+CREATE TYPE status_envio AS ENUM ('enviado', 'falhou', 'pendente');
+
+CREATE TABLE public.envios_mensais (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    membro_id UUID NOT NULL REFERENCES public.membros_obra(id) ON DELETE CASCADE,
+    mensagem_id UUID NOT NULL REFERENCES public.mensagens_padrao(id) ON DELETE RESTRICT,
+    data_envio TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status status_envio NOT NULL DEFAULT 'enviado'
+);
+
+-- Campanhas de Promoção
+CREATE TABLE public.campanhas_promocao (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    canal TEXT,
+    data_inicio DATE,
+    data_fim DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Conversões de Campanhas
+CREATE TABLE public.campanha_conversoes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    campanha_id UUID NOT NULL REFERENCES public.campanhas_promocao(id) ON DELETE CASCADE,
+    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
+    data DATE NOT NULL DEFAULT CURRENT_DATE
+);
+
+-- Configurações específicas por missão
+CREATE TABLE public.configuracoes (
+    missao_id UUID PRIMARY KEY REFERENCES public.missoes(id) ON DELETE CASCADE,
+    wopsh_api_url TEXT,
+    wopsh_api_key TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ==========================================
+-- 4. ÍNDICES DE PERFORMANCE E PESQUISA
+-- ==========================================
+CREATE INDEX idx_benfeitores_missao ON public.benfeitores(missao_id);
+CREATE INDEX idx_benfeitores_status ON public.benfeitores(status);
+CREATE INDEX idx_benfeitores_data_nascimento ON public.benfeitores(data_nascimento);
+
+CREATE INDEX idx_benfeitorias_missao ON public.benfeitorias(missao_id);
+CREATE INDEX idx_benfeitorias_benfeitor ON public.benfeitorias(benfeitor_id);
+CREATE INDEX idx_benfeitorias_data ON public.benfeitorias(data);
+
+CREATE INDEX idx_interacoes_missao ON public.interacoes(missao_id);
+CREATE INDEX idx_interacoes_benfeitor ON public.interacoes(benfeitor_id);
+CREATE INDEX idx_interacoes_data ON public.interacoes(data);
+
+CREATE INDEX idx_oracoes_missao ON public.oracoes(missao_id);
+CREATE INDEX idx_oracoes_benfeitor ON public.oracoes(benfeitor_id);
+
+CREATE INDEX idx_mensagens_padrao_missao ON public.mensagens_padrao(missao_id);
+
+CREATE INDEX idx_membros_obra_missao ON public.membros_obra(missao_id);
+
+CREATE INDEX idx_notificacoes_missao ON public.notificacoes_pendentes(missao_id);
+CREATE INDEX idx_notificacoes_status ON public.notificacoes_pendentes(status);
+CREATE INDEX idx_notificacoes_data_gatilho ON public.notificacoes_pendentes(data_gatilho);
+
+CREATE INDEX idx_envios_mensais_missao ON public.envios_mensais(missao_id);
+CREATE INDEX idx_envios_mensais_membro ON public.envios_mensais(membro_id);
+
+CREATE INDEX idx_campanhas_promocao_missao ON public.campanhas_promocao(missao_id);
+
+CREATE INDEX idx_campanha_conversoes_missao ON public.campanha_conversoes(missao_id);
+
+-- ==========================================
+-- 5. SEED INICIAL DE DADOS
+-- ==========================================
+
+-- Inserir os tipos padrão de benfeitoria recomendados
 INSERT INTO public.tipos_benfeitoria (nome) VALUES 
 ('Dinheiro'),
 ('Alimentos'),
@@ -24,154 +242,32 @@ INSERT INTO public.tipos_benfeitoria (nome) VALUES
 ('Oração')
 ON CONFLICT (nome) DO NOTHING;
 
--- 2. BENFEITORES
-CREATE TYPE status_benfeitor AS ENUM ('ativo', 'inativo');
+-- Inserir Regionais Iniciais
+INSERT INTO public.regionais (id, nome, descricao) VALUES
+('1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a', 'Regional Nordeste', 'Regionais dos estados do Ceará, Rio Grande do Norte, Pernambuco, etc.'),
+('2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b', 'Regional Sudeste', 'Regionais de São Paulo, Rio de Janeiro, Minas Gerais, etc.')
+ON CONFLICT (id) DO NOTHING;
 
-CREATE TABLE public.benfeitores (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    nome TEXT NOT NULL,
-    foto_url TEXT, -- Aponta para Supabase Storage bucket 'fotos-benfeitores'
-    telefone TEXT,
-    email TEXT,
-    endereco TEXT,
-    data_nascimento DATE,
-    data_cadastro TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    status status_benfeitor NOT NULL DEFAULT 'ativo',
-    origem TEXT -- Como conheceu a comunidade ou campanha de origem
-);
+-- Inserir Missões Iniciais vinculadas às Regionais
+INSERT INTO public.missoes (id, regional_id, nome, cidade, estado, ativo) VALUES
+('7f7f7f7f-7f7f-7f7f-7f7f-7f7f7f7f7f7f', '1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a', 'Fortaleza', 'Fortaleza', 'CE', true),
+('8e8e8e8e-8e8e-8e8e-8e8e-8e8e8e8e8e8e', '2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b', 'Guarulhos', 'Guarulhos', 'SP', true)
+ON CONFLICT (id) DO NOTHING;
 
-CREATE INDEX idx_benfeitores_status ON public.benfeitores(status);
-CREATE INDEX idx_benfeitores_data_nascimento ON public.benfeitores(data_nascimento);
-
--- 3. BENFEITORIAS (Doações)
-CREATE TABLE public.benfeitorias (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
-    tipo_id UUID NOT NULL REFERENCES public.tipos_benfeitoria(id) ON DELETE RESTRICT,
-    valor NUMERIC(12, 2) CHECK (valor >= 0), -- Nullable para doações não monetárias, ex: oração ou serviços
-    descricao TEXT,
-    data DATE NOT NULL DEFAULT CURRENT_DATE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX idx_benfeitorias_benfeitor ON public.benfeitorias(benfeitor_id);
-CREATE INDEX idx_benfeitorias_data ON public.benfeitorias(data);
-
--- 4. INTERAÇÕES
-CREATE TYPE canal_interacao AS ENUM ('ligacao', 'presencial', 'whatsapp', 'outro');
-
-CREATE TABLE public.interacoes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
-    data TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    canal canal_interacao NOT NULL DEFAULT 'ligacao',
-    resumo TEXT NOT NULL,
-    transcricao_completa TEXT,
-    audio_url TEXT -- Aponta para Supabase Storage bucket 'audios-ligacoes'
-);
-
-CREATE INDEX idx_interacoes_benfeitor ON public.interacoes(benfeitor_id);
-CREATE INDEX idx_interacoes_data ON public.interacoes(data);
-
--- 5. ORAÇÕES DO BENFEITOR
-CREATE TABLE public.oracoes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
-    conteudo TEXT NOT NULL,
-    data DATE NOT NULL DEFAULT CURRENT_DATE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX idx_oracoes_benfeitor ON public.oracoes(benfeitor_id);
-
--- 6. MENSAGENS PADRÃO (Templates)
-CREATE TYPE tipo_mensagem AS ENUM ('aniversario', 'oracao', 'mensal_membro');
-
-CREATE TABLE public.mensagens_padrao (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    tipo tipo_mensagem NOT NULL,
-    titulo TEXT NOT NULL,
-    corpo TEXT NOT NULL, -- Suporta variáveis: {{nome}}, {{data}}, {{conteudo}}
-    ativo BOOLEAN NOT NULL DEFAULT true
-);
-
--- Inserir alguns templates padrão iniciais
-INSERT INTO public.mensagens_padrao (tipo, titulo, corpo, ativo) VALUES
-('aniversario', 'Feliz Aniversário!', 'Olá {{nome}}! A Comunidade Shalom deseja um feliz aniversário! Rezamos hoje por suas intenções e agradecemos de coração por sua generosa benfeitoria. Que o Shalom do Pai esteja sempre em seu coração! Parabéns!', true),
-('oracao', 'Mensagem de Oração', 'Querido(a) {{nome}}, hoje nossa comunidade reza especialmente por você e por suas intenções que nos enviou: "{{conteudo}}". Que Deus derrame graças abundantes em sua vida. Conte com nossa intercessão constante!', true),
-('mensal_membro', 'Carta Mensal ao Membro da Obra', 'Caro(a) membro da obra, segue o conteúdo de oração e partilha deste mês de {{data}}. Rezemos juntos por nossos benfeitores nesta jornada de evangelização. Conteúdo: {{conteudo}}.', true)
-ON CONFLICT DO NOTHING;
-
--- 7. MEMBROS DA OBRA (Sincronizados de wopsh.pages.dev)
-CREATE TABLE public.membros_obra (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    nome TEXT NOT NULL,
-    ref_externo_id TEXT UNIQUE, -- ID correspondente no banco do app wopsh
-    telefone TEXT,
-    email TEXT,
-    data_sincronizacao TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- 8. NOTIFICAÇÕES PENDENTES (Aniversários e Alertas)
-CREATE TYPE status_notificacao AS ENUM ('pendente', 'enviada', 'ignorada');
-
-CREATE TABLE public.notificacoes_pendentes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    benfeitor_id UUID REFERENCES public.benfeitores(id) ON DELETE CASCADE,
-    membro_id UUID REFERENCES public.membros_obra(id) ON DELETE CASCADE,
-    tipo TEXT NOT NULL, -- ex: 'aniversario', 'reengajamento'
-    data_gatilho DATE NOT NULL DEFAULT CURRENT_DATE,
-    status status_notificacao NOT NULL DEFAULT 'pendente',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX idx_notificacoes_status ON public.notificacoes_pendentes(status);
-CREATE INDEX idx_notificacoes_data_gatilho ON public.notificacoes_pendentes(data_gatilho);
-
--- 9. ENVIOS MENSAIS PARA MEMBROS
-CREATE TYPE status_envio AS ENUM ('enviado', 'falhou', 'pendente');
-
-CREATE TABLE public.envios_mensais (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    membro_id UUID NOT NULL REFERENCES public.membros_obra(id) ON DELETE CASCADE,
-    mensagem_id UUID NOT NULL REFERENCES public.mensagens_padrao(id) ON DELETE RESTRICT,
-    data_envio TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    status status_envio NOT NULL DEFAULT 'enviado'
-);
-
-CREATE INDEX idx_envios_mensais_membro ON public.envios_mensais(membro_id);
-
--- 10. CAMPANHAS DE PROMOÇÃO
-CREATE TABLE public.campanhas_promocao (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    nome TEXT NOT NULL,
-    canal TEXT, -- ex: Rádio, Redes Sociais, Panfletagem, Evento
-    data_inicio DATE,
-    data_fim DATE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- 11. CONVERSÕES DE CAMPANHAS
-CREATE TABLE public.campanha_conversoes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    campanha_id UUID NOT NULL REFERENCES public.campanhas_promocao(id) ON DELETE CASCADE,
-    benfeitor_id UUID NOT NULL REFERENCES public.benfeitores(id) ON DELETE CASCADE,
-    data DATE NOT NULL DEFAULT CURRENT_DATE
-);
-
-CREATE UNIQUE INDEX idx_campanha_conversoes_unique ON public.campanha_conversoes(campanha_id, benfeitor_id);
-
--- 12. CONFIGURAÇÕES
-CREATE TABLE public.configuracoes (
-    chave TEXT PRIMARY KEY,
-    wopsh_api_url TEXT,
-    wopsh_api_key TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+-- Semente do Super Administrador Principal (barbosma1@gmail.com)
+INSERT INTO public.usuarios_admin (email, nivel_acesso, criado_por) VALUES
+('barbosma1@gmail.com', 'super_admin', 'Semente de Sistema')
+ON CONFLICT (email) DO NOTHING;
 
 -- ==========================================
--- ROW LEVEL SECURITY (RLS) & POLICIES
+-- 6. ROW LEVEL SECURITY (RLS) & POLICIES
 -- ==========================================
+
+-- Habilitar RLS em todas as tabelas
+ALTER TABLE public.regionais ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.missoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.usuarios_admin ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.usuario_missoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tipos_benfeitoria ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.benfeitores ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.benfeitorias ENABLE ROW LEVEL SECURITY;
@@ -185,24 +281,240 @@ ALTER TABLE public.campanhas_promocao ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campanha_conversoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.configuracoes ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.tipos_benfeitoria FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.benfeitores FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.benfeitorias FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.interacoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.oracoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.mensagens_padrao FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.membros_obra FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.notificacoes_pendentes FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.envios_mensais FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanhas_promocao FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.campanha_conversoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
-CREATE POLICY "Acesso completo para usuários autenticados" ON public.configuracoes FOR ALL TO authenticated USING (true) WITH CHECK (true);
+-- 1. Políticas de Acesso para Regionais
+CREATE POLICY "Leitura livre para admins" ON public.regionais FOR SELECT TO authenticated USING (true);
+CREATE POLICY "Super admin total" ON public.regionais FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+);
+
+-- 2. Políticas de Acesso para Missões
+CREATE POLICY "Leitura livre de missões para admins" ON public.missoes FOR SELECT TO authenticated USING (true);
+CREATE POLICY "Super admin total para missões" ON public.missoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+);
+
+-- 3. Políticas de Acesso para Usuarios_admin
+CREATE POLICY "Leitura de admins para todos autenticados" ON public.usuarios_admin FOR SELECT TO authenticated USING (true);
+CREATE POLICY "Super admin total para usuarios_admin" ON public.usuarios_admin FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+);
+
+-- 4. Políticas de Acesso para Usuario_missoes
+CREATE POLICY "Leitura de vinculos para todos autenticados" ON public.usuario_missoes FOR SELECT TO authenticated USING (true);
+CREATE POLICY "Super admin total para usuario_missoes" ON public.usuario_missoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+);
+
+-- 5. Catálogo Global
+CREATE POLICY "Leitura livre de tipos" ON public.tipos_benfeitoria FOR SELECT TO authenticated USING (true);
+CREATE POLICY "Edição de tipos para super_admin" ON public.tipos_benfeitoria FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+);
+
+-- Helper genérico para verificar se o usuário autenticado é super_admin ou tem acesso à missão específica
+-- Nota: RLS Políticas de Dados para Benfeitores, Benfeitorias, etc.
+CREATE POLICY "Acesso por missão ou super_admin" ON public.benfeitores FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = benfeitores.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = benfeitores.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.benfeitorias FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = benfeitorias.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = benfeitorias.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.interacoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = interacoes.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = interacoes.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.oracoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = oracoes.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = oracoes.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.mensagens_padrao FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = mensagens_padrao.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = mensagens_padrao.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.membros_obra FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = membros_obra.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = membros_obra.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.notificacoes_pendentes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = notificacoes_pendentes.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = notificacoes_pendentes.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.envios_mensais FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = envios_mensais.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = envios_mensais.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.campanhas_promocao FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = campanhas_promocao.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = campanhas_promocao.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.campanha_conversoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = campanha_conversoes.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = campanha_conversoes.missao_id
+    )
+);
+
+CREATE POLICY "Acesso por missão ou super_admin" ON public.configuracoes FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = configuracoes.missao_id
+    )
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR
+    EXISTS (
+        SELECT 1 FROM public.usuario_missoes um 
+        WHERE um.usuario_email = auth.jwt() ->> 'email' 
+        AND um.missao_id = configuracoes.missao_id
+    )
+);
 
 -- ==========================================
--- SUPABASE STORAGE BUCKETS & POLICIES
+-- 7. SUPABASE STORAGE BUCKETS & POLICIES
 -- ==========================================
 
--- Criar buckets se não existirem
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('fotos-benfeitores', 'fotos-benfeitores', true)
 ON CONFLICT (id) DO NOTHING;
@@ -211,7 +523,6 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('audios-ligacoes', 'audios-ligacoes', true)
 ON CONFLICT (id) DO NOTHING;
 
--- Remover políticas se já existirem para evitar conflitos de nomes
 DROP POLICY IF EXISTS "Leitura pública de fotos" ON storage.objects;
 DROP POLICY IF EXISTS "Escrita de fotos para autenticados" ON storage.objects;
 DROP POLICY IF EXISTS "Deleção de fotos para autenticados" ON storage.objects;
@@ -220,33 +531,11 @@ DROP POLICY IF EXISTS "Escrita de áudios para autenticados" ON storage.objects;
 DROP POLICY IF EXISTS "Deleção de áudios para autenticados" ON storage.objects;
 
 -- Políticas para fotos-benfeitores
-CREATE POLICY "Leitura pública de fotos" 
-ON storage.objects FOR SELECT 
-TO public 
-USING (bucket_id = 'fotos-benfeitores');
-
-CREATE POLICY "Escrita de fotos para autenticados" 
-ON storage.objects FOR INSERT 
-TO authenticated 
-WITH CHECK (bucket_id = 'fotos-benfeitores');
-
-CREATE POLICY "Deleção de fotos para autenticados" 
-ON storage.objects FOR DELETE 
-TO authenticated 
-USING (bucket_id = 'fotos-benfeitores');
+CREATE POLICY "Leitura pública de fotos" ON storage.objects FOR SELECT TO public USING (bucket_id = 'fotos-benfeitores');
+CREATE POLICY "Escrita de fotos para autenticados" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'fotos-benfeitores');
+CREATE POLICY "Deleção de fotos para autenticados" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'fotos-benfeitores');
 
 -- Políticas para audios-ligacoes
-CREATE POLICY "Leitura pública de áudios" 
-ON storage.objects FOR SELECT 
-TO public 
-USING (bucket_id = 'audios-ligacoes');
-
-CREATE POLICY "Escrita de áudios para autenticados" 
-ON storage.objects FOR INSERT 
-TO authenticated 
-WITH CHECK (bucket_id = 'audios-ligacoes');
-
-CREATE POLICY "Deleção de áudios para autenticados" 
-ON storage.objects FOR DELETE 
-TO authenticated 
-USING (bucket_id = 'audios-ligacoes');
+CREATE POLICY "Leitura pública de áudios" ON storage.objects FOR SELECT TO public USING (bucket_id = 'audios-ligacoes');
+CREATE POLICY "Escrita de áudios para autenticados" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'audios-ligacoes');
+CREATE POLICY "Deleção de áudios para autenticados" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'audios-ligacoes');

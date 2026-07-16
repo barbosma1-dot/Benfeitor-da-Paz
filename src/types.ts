@@ -134,3 +134,35 @@ export interface DashboardStats {
     benfeitores: { id: string; nome: string; data: string }[];
   }[];
 }
+
+export interface Regional {
+  id: string;
+  nome: string;
+  descricao?: string;
+  criado_em?: string;
+}
+
+export interface Missao {
+  id: string;
+  regional_id: string;
+  nome: string;
+  cidade?: string;
+  estado?: string;
+  ativo: boolean;
+  criado_em?: string;
+}
+
+export interface UsuarioAdmin {
+  id: string;
+  email: string;
+  nivel_acesso: 'super_admin' | 'admin';
+  criado_por?: string;
+  criado_em?: string;
+}
+
+export interface UsuarioMissao {
+  id: string;
+  usuario_email: string;
+  missao_id: string;
+}
+

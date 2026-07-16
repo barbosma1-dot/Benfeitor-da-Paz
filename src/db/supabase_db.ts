@@ -3,11 +3,10 @@ import {
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, 
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
-  StatusNotificacao, StatusEnvio
+  StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao
 } from '../types.js';
 
 // Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
-// Isso preserva perfeitamente as chaves estrangeiras ao semear a base Supabase.
 export function toUuid(id: string): string {
   if (!id) return id;
   if (id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
@@ -34,8 +33,11 @@ export function toUuid(id: string): string {
   return `${fullHex.slice(0, 8)}-${fullHex.slice(8, 12)}-${fullHex.slice(12, 16)}-${fullHex.slice(16, 20)}-${fullHex.slice(20)}`;
 }
 
+// ID da missão padrão usada na semeadura de dados exemplo (Fortaleza)
+const SEED_MISSAO_ID = '7f7f7f7f-7f7f-7f7f-7f7f-7f7f7f7f7f7f';
+
 export class SupabaseDB {
-  private client: SupabaseClient;
+  public client: SupabaseClient;
 
   constructor(url: string, serviceKey: string) {
     this.client = createClient(url, serviceKey, {
@@ -51,8 +53,7 @@ export class SupabaseDB {
       const { data, error } = await this.client.from('benfeitores').select('id').limit(1);
       if (error) {
         console.warn('Erro ao conectar ou ler tabela "benfeitores" no Supabase:', error.message);
-        console.warn('Certifique-se de executar o script SQL no editor do Supabase primeiro!');
-        return;
+        console.warn('Tentando garantir que existam as missões para prosseguir...');
       }
       
       if (!data || data.length === 0) {
@@ -68,6 +69,23 @@ export class SupabaseDB {
 
   private async seedFromLocal(local: any) {
     try {
+      // Garantir Regionais e Missões padrão antes
+      console.log('0. Verificando Regionais e Missões...');
+      await this.client.from('regionais').upsert([
+        { id: '1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a', nome: 'Regional Nordeste', descricao: 'Ceará, Rio Grande do Norte, etc.' },
+        { id: '2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b', nome: 'Regional Sudeste', descricao: 'São Paulo, Rio de Janeiro, etc.' }
+      ]);
+
+      await this.client.from('missoes').upsert([
+        { id: '7f7f7f7f-7f7f-7f7f-7f7f-7f7f7f7f7f7f', regional_id: '1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a', nome: 'Fortaleza', cidade: 'Fortaleza', estado: 'CE', ativo: true },
+        { id: '8e8e8e8e-8e8e-8e8e-8e8e-8e8e-8e8e8e8e8e8e', regional_id: '2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b', nome: 'Guarulhos', cidade: 'Guarulhos', estado: 'SP', ativo: true }
+      ]);
+
+      // Seed admin barbosma1@gmail.com como super_admin
+      await this.client.from('usuarios_admin').upsert([
+        { email: 'barbosma1@gmail.com', nivel_acesso: 'super_admin', criado_por: 'Seed' }
+      ]);
+
       console.log('1. Semeando tipos_benfeitoria...');
       const tipos = (local.tipos_benfeitoria || []).map((t: any) => ({
         id: toUuid(t.id),
@@ -78,6 +96,7 @@ export class SupabaseDB {
       console.log('2. Semeando mensagens_padrao...');
       const mensagens = (local.mensagens_padrao || []).map((m: any) => ({
         id: toUuid(m.id),
+        missao_id: SEED_MISSAO_ID,
         tipo: m.tipo,
         titulo: m.titulo,
         corpo: m.corpo,
@@ -88,6 +107,7 @@ export class SupabaseDB {
       console.log('3. Semeando campanhas_promocao...');
       const campanhas = (local.campanhas_promocao || []).map((c: any) => ({
         id: toUuid(c.id),
+        missao_id: SEED_MISSAO_ID,
         nome: c.nome,
         canal: c.canal,
         data_inicio: c.data_inicio,
@@ -98,6 +118,7 @@ export class SupabaseDB {
       console.log('4. Semeando benfeitores...');
       const benfeitores = (local.benfeitores || []).map((b: any) => ({
         id: toUuid(b.id),
+        missao_id: SEED_MISSAO_ID,
         nome: b.nome,
         foto_url: b.foto_url,
         telefone: b.telefone,
@@ -113,6 +134,7 @@ export class SupabaseDB {
       console.log('5. Semeando benfeitorias...');
       const benfeitorias = (local.benfeitorias || []).map((d: any) => ({
         id: toUuid(d.id),
+        missao_id: SEED_MISSAO_ID,
         benfeitor_id: toUuid(d.benfeitor_id),
         tipo_id: toUuid(d.tipo_id),
         valor: d.valor !== undefined ? d.valor : null,
@@ -124,6 +146,7 @@ export class SupabaseDB {
       console.log('6. Semeando interacoes...');
       const interacoes = (local.interacoes || []).map((i: any) => ({
         id: toUuid(i.id),
+        missao_id: SEED_MISSAO_ID,
         benfeitor_id: toUuid(i.benfeitor_id),
         data: i.data,
         canal: i.canal,
@@ -136,6 +159,7 @@ export class SupabaseDB {
       console.log('7. Semeando oracoes...');
       const oracoes = (local.oracoes || []).map((o: any) => ({
         id: toUuid(o.id),
+        missao_id: SEED_MISSAO_ID,
         benfeitor_id: toUuid(o.benfeitor_id),
         conteudo: o.conteudo,
         data: o.data
@@ -145,6 +169,7 @@ export class SupabaseDB {
       console.log('8. Semeando membros_obra...');
       const membros = (local.membros_obra || []).map((m: any) => ({
         id: toUuid(m.id),
+        missao_id: SEED_MISSAO_ID,
         nome: m.nome,
         ref_externo_id: m.ref_externo_id,
         telefone: m.telefone,
@@ -156,6 +181,7 @@ export class SupabaseDB {
       console.log('9. Semeando campanha_conversoes...');
       const conversoes = (local.campanha_conversoes || []).map((cv: any) => ({
         id: toUuid(cv.id),
+        missao_id: SEED_MISSAO_ID,
         campanha_id: toUuid(cv.campanha_id),
         benfeitor_id: toUuid(cv.benfeitor_id),
         data: cv.data
@@ -165,6 +191,7 @@ export class SupabaseDB {
       console.log('10. Semeando notificacoes_pendentes...');
       const notificacoes = (local.notificacoes_pendentes || []).map((n: any) => ({
         id: toUuid(n.id),
+        missao_id: SEED_MISSAO_ID,
         benfeitor_id: n.benfeitor_id ? toUuid(n.benfeitor_id) : null,
         membro_id: n.membro_id ? toUuid(n.membro_id) : null,
         tipo: n.tipo,
@@ -179,9 +206,111 @@ export class SupabaseDB {
     }
   }
 
-  // === AUXILIAR DE GETTERS ===
-  public async getBenfeitores(): Promise<Benfeitor[]> {
-    const { data, error } = await this.client.from('benfeitores').select('*').order('nome', { ascending: true });
+  // === ADMIN / TENANCY METHODS ===
+
+  public async getRegionais(): Promise<Regional[]> {
+    const { data, error } = await this.client.from('regionais').select('*').order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async createRegional(nome: string, descricao?: string): Promise<Regional> {
+    const { data, error } = await this.client.from('regionais').insert([{ nome, descricao }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateRegional(id: string, updates: Partial<Regional>): Promise<Regional> {
+    const { data, error } = await this.client.from('regionais').update(updates).eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async getMissoes(): Promise<Missao[]> {
+    const { data, error } = await this.client.from('missoes').select('*').order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async createMissao(regional_id: string, nome: string, cidade?: string, estado?: string): Promise<Missao> {
+    const { data, error } = await this.client.from('missoes').insert([{
+      regional_id: toUuid(regional_id),
+      nome,
+      cidade,
+      estado,
+      ativo: true
+    }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateMissao(id: string, updates: Partial<Missao>): Promise<Missao> {
+    const { data, error } = await this.client.from('missoes').update(updates).eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async getUsuariosAdmin(): Promise<UsuarioAdmin[]> {
+    const { data, error } = await this.client.from('usuarios_admin').select('*').order('email');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async getUsuarioMissoes(): Promise<UsuarioMissao[]> {
+    const { data, error } = await this.client.from('usuario_missoes').select('*');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async checkAdminAccess(email: string): Promise<UsuarioAdmin | null> {
+    const { data, error } = await this.client.from('usuarios_admin').select('*').eq('email', email).maybeSingle();
+    if (error) return null;
+    return data;
+  }
+
+  public async createUsuarioAdmin(email: string, nivel_acesso: 'super_admin' | 'admin', criado_por: string): Promise<UsuarioAdmin> {
+    const { data, error } = await this.client.from('usuarios_admin').insert([{
+      email,
+      nivel_acesso,
+      criado_por
+    }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateUsuarioAdminRole(id: string, nivel_acesso: 'super_admin' | 'admin'): Promise<UsuarioAdmin> {
+    const { data, error } = await this.client.from('usuarios_admin').update({ nivel_acesso }).eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteUsuarioAdmin(id: string): Promise<void> {
+    const { error } = await this.client.from('usuarios_admin').delete().eq('id', toUuid(id));
+    if (error) throw error;
+  }
+
+  public async setUsuarioMissoes(email: string, missaoIds: string[]): Promise<void> {
+    // Apaga vínculos antigos
+    await this.client.from('usuario_missoes').delete().eq('usuario_email', email);
+    
+    // Insere novos
+    if (missaoIds && missaoIds.length > 0) {
+      const inserts = missaoIds.map(mId => ({
+        usuario_email: email,
+        missao_id: toUuid(mId)
+      }));
+      const { error } = await this.client.from('usuario_missoes').insert(inserts);
+      if (error) throw error;
+    }
+  }
+
+  // === SCOPED GETTERS ===
+  public async getBenfeitores(missaoId: string): Promise<Benfeitor[]> {
+    let query = this.client.from('benfeitores').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('nome', { ascending: true });
     if (error) throw error;
     return data || [];
   }
@@ -192,67 +321,104 @@ export class SupabaseDB {
     return data || [];
   }
 
-  public async getBenfeitorias(): Promise<Benfeitoria[]> {
-    const { data, error } = await this.client.from('benfeitorias').select('*').order('data', { ascending: false });
+  public async getBenfeitorias(missaoId: string): Promise<Benfeitoria[]> {
+    let query = this.client.from('benfeitorias').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
-    // Garante conversão numérica correta para o frontend
     return (data || []).map(b => ({
       ...b,
       valor: b.valor !== null ? Number(b.valor) : undefined
     }));
   }
 
-  public async getInteracoes(): Promise<Interacao[]> {
-    const { data, error } = await this.client.from('interacoes').select('*').order('data', { ascending: false });
+  public async getInteracoes(missaoId: string): Promise<Interacao[]> {
+    let query = this.client.from('interacoes').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getOracoes(): Promise<Oracao[]> {
-    const { data, error } = await this.client.from('oracoes').select('*').order('data', { ascending: false });
+  public async getOracoes(missaoId: string): Promise<Oracao[]> {
+    let query = this.client.from('oracoes').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getMensagens(): Promise<MensagemPadrao[]> {
-    const { data, error } = await this.client.from('mensagens_padrao').select('*').order('titulo');
+  public async getMensagens(missaoId: string): Promise<MensagemPadrao[]> {
+    let query = this.client.from('mensagens_padrao').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('titulo');
     if (error) throw error;
     return data || [];
   }
 
-  public async getMembros(): Promise<MembroObra[]> {
-    const { data, error } = await this.client.from('membros_obra').select('*').order('nome');
+  public async getMembros(missaoId: string): Promise<MembroObra[]> {
+    let query = this.client.from('membros_obra').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('nome');
     if (error) throw error;
     return data || [];
   }
 
-  public async getNotificacoes(): Promise<NotificacaoPendente[]> {
-    const { data, error } = await this.client.from('notificacoes_pendentes').select('*').order('data_gatilho', { ascending: false });
+  public async getNotificacoes(missaoId: string): Promise<NotificacaoPendente[]> {
+    let query = this.client.from('notificacoes_pendentes').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('data_gatilho', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getEnvios(): Promise<EnvioMensal[]> {
-    const { data, error } = await this.client.from('envios_mensais').select('*').order('data_envio', { ascending: false });
+  public async getEnvios(missaoId: string): Promise<EnvioMensal[]> {
+    let query = this.client.from('envios_mensais').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('data_envio', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
-  public async getCampanhas(): Promise<CampanhaPromocao[]> {
-    const { data, error } = await this.client.from('campanhas_promocao').select('*').order('nome');
+  public async getCampanhas(missaoId: string): Promise<CampanhaPromocao[]> {
+    let query = this.client.from('campanhas_promocao').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query.order('nome');
     if (error) throw error;
     return data || [];
   }
 
-  public async getConversoes(): Promise<CampanhaConversao[]> {
-    const { data, error } = await this.client.from('campanha_conversoes').select('*');
+  public async getConversoes(missaoId: string): Promise<CampanhaConversao[]> {
+    let query = this.client.from('campanha_conversoes').select('*');
+    if (missaoId && missaoId !== 'all') {
+      query = query.eq('missao_id', toUuid(missaoId));
+    }
+    const { data, error } = await query;
     if (error) throw error;
     return data || [];
   }
 
-  // === BENFEITORES CRUD ===
-  public async createBenfeitor(b: Omit<Benfeitor, 'id' | 'data_cadastro'>): Promise<Benfeitor> {
+  // === SCOPED CRUD OPERATIONS ===
+  
+  public async createBenfeitor(missaoId: string, b: Omit<Benfeitor, 'id' | 'data_cadastro'>): Promise<Benfeitor> {
     const { data, error } = await this.client.from('benfeitores').insert([{
+      missao_id: toUuid(missaoId),
       nome: b.nome,
       foto_url: b.foto_url || null,
       telefone: b.telefone || null,
@@ -265,8 +431,7 @@ export class SupabaseDB {
     }]).select().single();
 
     if (error) throw error;
-    // Dispara a rotina de gerar aniversariantes após adicionar
-    await this.gerarNotificacoesAniversario();
+    await this.gerarNotificacoesAniversario(missaoId);
     return data;
   }
 
@@ -295,9 +460,9 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  // === BENFEITORIAS CRUD ===
-  public async createBenfeitoria(d: Omit<Benfeitoria, 'id'>): Promise<Benfeitoria> {
+  public async createBenfeitoria(missaoId: string, d: Omit<Benfeitoria, 'id'>): Promise<Benfeitoria> {
     const { data, error } = await this.client.from('benfeitorias').insert([{
+      missao_id: toUuid(missaoId),
       benfeitor_id: toUuid(d.benfeitor_id),
       tipo_id: toUuid(d.tipo_id),
       valor: d.valor !== undefined ? d.valor : null,
@@ -321,9 +486,9 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  // === INTERACOES CRUD ===
-  public async createInteracao(i: Omit<Interacao, 'id' | 'data'>): Promise<Interacao> {
+  public async createInteracao(missaoId: string, i: Omit<Interacao, 'id' | 'data'>): Promise<Interacao> {
     const { data, error } = await this.client.from('interacoes').insert([{
+      missao_id: toUuid(missaoId),
       benfeitor_id: toUuid(i.benfeitor_id),
       canal: i.canal,
       resumo: i.resumo,
@@ -351,9 +516,9 @@ export class SupabaseDB {
     return data;
   }
 
-  // === ORACÕES CRUD ===
-  public async createOracao(o: Omit<Oracao, 'id'>): Promise<Oracao> {
+  public async createOracao(missaoId: string, o: Omit<Oracao, 'id'>): Promise<Oracao> {
     const { data, error } = await this.client.from('oracoes').insert([{
+      missao_id: toUuid(missaoId),
       benfeitor_id: toUuid(o.benfeitor_id),
       conteudo: o.conteudo,
       data: o.data
@@ -372,9 +537,9 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  // === MENSAGENS PADRÃO CRUD ===
-  public async createMensagem(m: Omit<MensagemPadrao, 'id'>): Promise<MensagemPadrao> {
+  public async createMensagem(missaoId: string, m: Omit<MensagemPadrao, 'id'>): Promise<MensagemPadrao> {
     const { data, error } = await this.client.from('mensagens_padrao').insert([{
+      missao_id: toUuid(missaoId),
       tipo: m.tipo,
       titulo: m.titulo,
       corpo: m.corpo,
@@ -409,7 +574,6 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  // === NOTIFICAÇÕES CRUD ===
   public async updateNotificacaoStatus(id: string, status: StatusNotificacao): Promise<NotificacaoPendente> {
     const { data, error } = await this.client
       .from('notificacoes_pendentes')
@@ -422,16 +586,16 @@ export class SupabaseDB {
     return data;
   }
 
-  // === MEMBROS CRUD & SYNCS ===
-  public async syncMembros(membrosExternos: Omit<MembroObra, 'id' | 'data_sincronizacao'>[]): Promise<MembroObra[]> {
+  public async syncMembros(missaoId: string, membrosExternos: Omit<MembroObra, 'id' | 'data_sincronizacao'>[]): Promise<MembroObra[]> {
     const now = new Date().toISOString();
     const synced: MembroObra[] = [];
 
     for (const ext of membrosExternos) {
-      // Verificar se ref_externo_id já existe
+      // Verificar se ref_externo_id já existe nesta missão
       const { data: existing } = await this.client
         .from('membros_obra')
         .select('*')
+        .eq('missao_id', toUuid(missaoId))
         .eq('ref_externo_id', ext.ref_externo_id)
         .maybeSingle();
 
@@ -455,6 +619,7 @@ export class SupabaseDB {
         const { data: inserted, error } = await this.client
           .from('membros_obra')
           .insert([{
+            missao_id: toUuid(missaoId),
             nome: ext.nome,
             ref_externo_id: ext.ref_externo_id,
             telefone: ext.telefone || null,
@@ -472,9 +637,9 @@ export class SupabaseDB {
     return synced;
   }
 
-  // === ENVIOS MENSAIS ===
-  public async createEnvioMensal(e: Omit<EnvioMensal, 'id' | 'data_envio'>): Promise<EnvioMensal> {
+  public async createEnvioMensal(missaoId: string, e: Omit<EnvioMensal, 'id' | 'data_envio'>): Promise<EnvioMensal> {
     const { data, error } = await this.client.from('envios_mensais').insert([{
+      missao_id: toUuid(missaoId),
       membro_id: toUuid(e.membro_id),
       mensagem_id: toUuid(e.mensagem_id),
       status: e.status || 'enviado',
@@ -485,9 +650,9 @@ export class SupabaseDB {
     return data;
   }
 
-  // === CAMPANHAS CRUD ===
-  public async createCampanha(c: Omit<CampanhaPromocao, 'id'>): Promise<CampanhaPromocao> {
+  public async createCampanha(missaoId: string, c: Omit<CampanhaPromocao, 'id'>): Promise<CampanhaPromocao> {
     const { data, error } = await this.client.from('campanhas_promocao').insert([{
+      missao_id: toUuid(missaoId),
       nome: c.nome,
       canal: c.canal || null,
       data_inicio: c.data_inicio || null,
@@ -507,8 +672,9 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  public async createConversao(conv: Omit<CampanhaConversao, 'id'>): Promise<CampanhaConversao> {
+  public async createConversao(missaoId: string, conv: Omit<CampanhaConversao, 'id'>): Promise<CampanhaConversao> {
     const { data, error } = await this.client.from('campanha_conversoes').insert([{
+      missao_id: toUuid(missaoId),
       campanha_id: toUuid(conv.campanha_id),
       benfeitor_id: toUuid(conv.benfeitor_id),
       data: conv.data
@@ -518,16 +684,17 @@ export class SupabaseDB {
     return data;
   }
 
-  // === NOTIFICAÇÕES AUTOMÁTICAS DE ANIVERSÁRIO ===
-  public async gerarNotificacoesAniversario(): Promise<void> {
+  // === AUTOMATIC NOTIFICATIONS OF ANNIVERSARY ===
+  public async gerarNotificacoesAniversario(missaoId: string): Promise<void> {
+    if (!missaoId || missaoId === 'all') return;
     const hoje = new Date();
     const mesHoje = hoje.getMonth() + 1;
     const anoHoje = hoje.getFullYear();
 
-    // Pegar benfeitores ativos
     const { data: benfeitores, error } = await this.client
       .from('benfeitores')
       .select('*')
+      .eq('missao_id', toUuid(missaoId))
       .eq('status', 'ativo');
 
     if (error || !benfeitores) return;
@@ -537,11 +704,11 @@ export class SupabaseDB {
       const [bAno, bMes, bDia] = b.data_nascimento.split('-').map(Number);
 
       if (bMes === mesHoje) {
-        // Verificar se já existe notificação de aniversário para este benfeitor neste ano/mês
         const dataGatilhoPrefix = `${anoHoje}-${String(bMes).padStart(2, '0')}`;
         const { data: existing } = await this.client
           .from('notificacoes_pendentes')
           .select('id')
+          .eq('missao_id', toUuid(missaoId))
           .eq('benfeitor_id', b.id)
           .eq('tipo', 'aniversario')
           .like('data_gatilho', `${dataGatilhoPrefix}-%`)
@@ -550,6 +717,7 @@ export class SupabaseDB {
         if (!existing) {
           const data_gatilho = `${anoHoje}-${String(bMes).padStart(2, '0')}-${String(bDia).padStart(2, '0')}`;
           await this.client.from('notificacoes_pendentes').insert([{
+            missao_id: toUuid(missaoId),
             benfeitor_id: b.id,
             tipo: 'aniversario',
             data_gatilho,
@@ -561,12 +729,12 @@ export class SupabaseDB {
   }
 
   // === STATS DO DASHBOARD ===
-  public async getDashboardStats(): Promise<DashboardStats> {
-    const benfeitores = await this.getBenfeitores();
-    const benfeitorias = await this.getBenfeitorias();
+  public async getDashboardStats(missaoId: string): Promise<DashboardStats> {
+    const benfeitores = await this.getBenfeitores(missaoId);
+    const benfeitorias = await this.getBenfeitorias(missaoId);
     const tipos = await this.getTipos();
-    const conversoes = await this.getConversoes();
-    const campanhas = await this.getCampanhas();
+    const conversoes = await this.getConversoes(missaoId);
+    const campanhas = await this.getCampanhas(missaoId);
 
     // 1. Total ativos/inativos
     const totalAtivos = benfeitores.filter(x => x.status === 'ativo').length;
@@ -868,12 +1036,12 @@ export class SupabaseDB {
   }
 
   // === CONFIGURAÇÕES ===
-  public async getSettings(): Promise<{ wopsh_api_url: string; wopsh_api_key: string }> {
+  public async getSettings(missaoId: string): Promise<{ wopsh_api_url: string; wopsh_api_key: string }> {
     try {
       const { data, error } = await this.client
         .from('configuracoes')
         .select('*')
-        .eq('chave', 'wopsh')
+        .eq('missao_id', toUuid(missaoId))
         .maybeSingle();
 
       if (data && !error) {
@@ -883,22 +1051,21 @@ export class SupabaseDB {
         };
       }
     } catch (e) {
-      console.warn('[Supabase] Tabela "configuracoes" não encontrada ou erro ao carregar. Usando defaults.', e);
+      console.warn('[Supabase] Erro ao carregar configuracoes. Usando defaults.', e);
     }
     
-    // Fallback para variáveis de ambiente ou mock padrão
     return {
       wopsh_api_url: 'https://wopsh.pages.dev/api/membros',
       wopsh_api_key: 'wopsh-secret-key-123'
     };
   }
 
-  public async setSettings(wopsh_api_url: string, wopsh_api_key: string): Promise<void> {
+  public async setSettings(missaoId: string, wopsh_api_url: string, wopsh_api_key: string): Promise<void> {
     try {
       const { error } = await this.client
         .from('configuracoes')
         .upsert({
-          chave: 'wopsh',
+          missao_id: toUuid(missaoId),
           wopsh_api_url,
           wopsh_api_key
         });

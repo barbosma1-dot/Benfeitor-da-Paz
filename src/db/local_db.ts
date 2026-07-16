@@ -586,7 +586,7 @@ import { SupabaseDB } from './supabase_db.js';
 
 class DatabaseAdapter {
   private localDb: LocalDB;
-  private supabaseDb: SupabaseDB | null = null;
+  private supabaseDb: any = null;
   private initializationPromise: Promise<void> | null = null;
 
   constructor() {

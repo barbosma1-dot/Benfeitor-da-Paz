@@ -3,9 +3,11 @@ import {
   Users, Search, Filter, Plus, Calendar, MapPin, 
   Phone, Mail, Check, Trash2, Edit2, MessageSquare, 
   Clock, DollarSign, Award, Heart, HelpCircle, FileText, 
-  Activity, X, Sparkles, Mic, Square, Volume2, Save, Send 
+  Activity, X, Sparkles, Mic, Square, Volume2, Save, Send,
+  FileSpreadsheet
 } from 'lucide-react';
 import { Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, CanalInteracao, StatusBenfeitor } from '../types.js';
+import { exportToExcel } from '../utils/excel.js';
 
 interface BenfeitoresViewProps {
   benfeitores: Benfeitor[];
@@ -304,6 +306,21 @@ export default function BenfeitoresView({
     setIsAddOracaoOpen(false);
   };
 
+  const handleExportExcel = () => {
+    const dataToExport = filteredBenfeitores.map(b => ({
+      'ID': b.id,
+      'Nome': b.nome,
+      'E-mail': b.email || '',
+      'Telefone': b.telefone || '',
+      'Endereço': b.endereco || '',
+      'Data de Nascimento': b.data_nascimento || '',
+      'Status': b.status,
+      'Origem / Campanha': b.origem || '',
+      'Data de Cadastro': b.data_cadastro ? new Date(b.data_cadastro).toLocaleDateString('pt-BR') : ''
+    }));
+    exportToExcel(dataToExport, `Benfeitores_Shalom_${new Date().toISOString().split('T')[0]}`, 'Benfeitores');
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in h-[calc(100vh-120px)] overflow-hidden">
       
@@ -316,12 +333,21 @@ export default function BenfeitoresView({
             <h2 className="text-base font-semibold text-gray-900 tracking-tight flex items-center gap-1.5 font-sans">
               <Users className="w-4 h-4 text-yellow-500" /> Benfeitores ({filteredBenfeitores.length})
             </h2>
-            <button
-              onClick={() => openModal()}
-              className="bg-yellow-500 hover:bg-yellow-600 text-white font-semibold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-sm"
-            >
-              <Plus className="w-3.5 h-3.5" /> Novo
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={handleExportExcel}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-sm"
+                title="Exportar para Excel"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" /> Exportar
+              </button>
+              <button
+                onClick={() => openModal()}
+                className="bg-yellow-500 hover:bg-yellow-600 text-neutral-950 font-bold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5 font-bold" /> Novo
+              </button>
+            </div>
           </div>
 
           {/* Campo Busca */}
