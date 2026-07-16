@@ -3,19 +3,19 @@ import {
   Building2, MapPin, ShieldCheck, UserPlus, Trash2, Edit2, 
   Check, X, RefreshCw, Layers, Plus, Shield, Mail, CheckSquare, Square
 } from 'lucide-react';
-import { Regional, Missao, UsuarioAdmin } from '../types.js';
+import { Regional, Missao, UsuarioAdmin, NivelAcesso } from '../types.js';
 
 interface AdminViewProps {
   token: string;
   selectedMissaoId: string;
   onRefreshAll: () => void;
-  userRole?: string;
+  userRole?: NivelAcesso;
 }
 
-export default function AdminView({ token, selectedMissaoId, onRefreshAll, userRole = 'admin' }: AdminViewProps) {
+export default function AdminView({ token, selectedMissaoId, onRefreshAll, userRole = 'resp_missao' }: AdminViewProps) {
   const [regionais, setRegionais] = useState<Regional[]>([]);
   const [missoes, setMissoes] = useState<Missao[]>([]);
-  const [admins, setAdmins] = useState<(UsuarioAdmin & { missaoIds: string[] })[]>([]);
+  const [admins, setAdmins] = useState<(UsuarioAdmin & { missaoIds: string[]; regionalIds: string[] })[]>([]);
   
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,9 +41,10 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
   // Formulários - Acesso/Admins
   const [showAdminForm, setShowAdminForm] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
-  const [adminNivel, setAdminNivel] = useState<'super_admin' | 'admin'>('admin');
+  const [adminNivel, setAdminNivel] = useState<NivelAcesso>('resp_missao');
   const [adminSelectedMissoes, setAdminSelectedMissoes] = useState<string[]>([]);
-  const [editingAdmin, setEditingAdmin] = useState<(UsuarioAdmin & { missaoIds: string[] }) | null>(null);
+  const [adminSelectedRegionais, setAdminSelectedRegionais] = useState<string[]>([]);
+  const [editingAdmin, setEditingAdmin] = useState<(UsuarioAdmin & { missaoIds: string[]; regionalIds: string[] }) | null>(null);
 
   const fetchAdminData = async () => {
     setLoading(true);
@@ -211,7 +212,8 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
         body: JSON.stringify({
           email: adminEmail,
           nivel_acesso: adminNivel,
-          missaoIds: adminNivel === 'super_admin' ? [] : adminSelectedMissoes
+          missaoIds: adminNivel === 'resp_missao' ? adminSelectedMissoes : [],
+          regionalIds: adminNivel === 'coord_regional' ? adminSelectedRegionais : []
         })
       });
 
@@ -222,8 +224,9 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
       setShowAdminForm(false);
       setEditingAdmin(null);
       setAdminEmail('');
-      setAdminNivel('admin');
+      setAdminNivel('resp_missao');
       setAdminSelectedMissoes([]);
+      setAdminSelectedRegionais([]);
       fetchAdminData();
     } catch (err: any) {
       setError(err.message);
@@ -261,6 +264,14 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
     }
   };
 
+  const toggleRegionalSelectInForm = (rId: string) => {
+    if (adminSelectedRegionais.includes(rId)) {
+      setAdminSelectedRegionais(prev => prev.filter(id => id !== rId));
+    } else {
+      setAdminSelectedRegionais(prev => [...prev, rId]);
+    }
+  };
+
   return (
     <div className="space-y-6 text-left max-w-5xl mx-auto pb-12 font-sans">
       
@@ -294,11 +305,15 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
         </div>
       )}
 
-      {/* Banner de permissões para Administrador Standard */}
+      {/* Banner de permissões para níveis que não são Super Admin */}
       {userRole !== 'super_admin' && (
         <div className="p-4 bg-amber-50 border border-amber-100 rounded-xl text-amber-800 text-xs leading-relaxed">
           <p className="font-bold mb-1">Acesso de Leitura / Visualização Ativo:</p>
-          Como administrador, você pode visualizar as Cidades, Missões e Regionais registradas, mas a criação, edição ou remoção de entidades e a gestão de acessos de novos usuários são reservadas para <strong>Super Administradores</strong>.
+          {userRole === 'coord_regional' ? (
+            <>Como Coordenador Regional, você pode visualizar todas as Cidades e Missões da sua Regional, mas a criação, edição ou remoção de entidades e a gestão de acessos de novos usuários são reservadas para <strong>Super Administradores</strong>.</>
+          ) : (
+            <>Como Responsável de Missão, você pode visualizar as Cidades, Missões e Regionais registradas, mas a criação, edição ou remoção de entidades e a gestão de acessos de novos usuários são reservadas para <strong>Super Administradores</strong>.</>
+          )}
         </div>
       )}
 
@@ -657,8 +672,9 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                   onClick={() => {
                     setEditingAdmin(null);
                     setAdminEmail('');
-                    setAdminNivel('admin');
+                    setAdminNivel('resp_missao');
                     setAdminSelectedMissoes([]);
+                    setAdminSelectedRegionais([]);
                     setShowAdminForm(true);
                   }}
                   className="px-3.5 py-1.5 bg-yellow-500 hover:bg-yellow-600 active:scale-95 text-neutral-950 text-xs font-extrabold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-sm transition-all"
@@ -690,21 +706,55 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                       <label className="text-[10px] text-gray-500 font-bold uppercase">Nível de Acesso</label>
                       <select
                         value={adminNivel}
-                        onChange={(e) => setAdminNivel(e.target.value as any)}
+                        onChange={(e) => setAdminNivel(e.target.value as NivelAcesso)}
                         className="w-full px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-yellow-500"
                         required
                       >
-                        <option value="admin">Administrador Comum (Cidades Vinculadas)</option>
-                        <option value="super_admin">Super Administrador (Vê todas as missões e região)</option>
+                        <option value="resp_missao">Responsável de Missão (1 Cidade/Missão)</option>
+                        <option value="coord_regional">Coordenador Regional (Todas as missões da Regional)</option>
+                        <option value="super_admin">Super Administrador (Vê tudo, todas as regionais e missões)</option>
                       </select>
                     </div>
 
-                    {adminNivel === 'admin' && (
+                    {adminNivel === 'coord_regional' && (
+                      <div className="col-span-2 space-y-2 pt-1">
+                        <label className="text-[10px] text-neutral-500 font-extrabold uppercase block border-b border-gray-100 pb-1">
+                          Vincular Regional(is)
+                        </label>
+                        <p className="text-[10px] text-gray-400">Este coordenador enxergará automaticamente os dados de todas as missões pertencentes à(s) regional(is) marcada(s):</p>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 max-h-48 overflow-y-auto">
+                          {regionais.map(r => {
+                            const selected = adminSelectedRegionais.includes(r.id);
+                            return (
+                              <button
+                                type="button"
+                                key={r.id}
+                                onClick={() => toggleRegionalSelectInForm(r.id)}
+                                className={`flex items-center gap-2 p-2 border rounded-xl text-left transition-all text-xs cursor-pointer ${
+                                  selected 
+                                    ? 'bg-blue-50 border-blue-300 font-bold text-blue-900' 
+                                    : 'bg-white hover:bg-gray-50 border-gray-200 text-gray-600'
+                                }`}
+                              >
+                                {selected ? <CheckSquare className="w-4 h-4 text-blue-600 flex-shrink-0" /> : <Square className="w-4 h-4 text-gray-300 flex-shrink-0" />}
+                                <span className="truncate">{r.nome}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {regionais.length === 0 && (
+                          <p className="text-xs text-rose-500 font-semibold">Crie regionais primeiro para poder vinculá-las.</p>
+                        )}
+                      </div>
+                    )}
+
+                    {adminNivel === 'resp_missao' && (
                       <div className="col-span-2 space-y-2 pt-1">
                         <label className="text-[10px] text-neutral-500 font-extrabold uppercase block border-b border-gray-100 pb-1">
                           Vincular Cidades / Missões Permitidas
                         </label>
-                        <p className="text-[10px] text-gray-400">Este administrador conseguirá ver e alterar apenas os dados destas missões:</p>
+                        <p className="text-[10px] text-gray-400">Este responsável conseguirá ver e alterar apenas os dados destas missões:</p>
                         
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 max-h-48 overflow-y-auto">
                           {missoes.map(m => {
@@ -757,7 +807,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                     <tr className="bg-neutral-900 text-white font-bold text-[10px] uppercase tracking-wider border-b border-gray-100">
                       <th className="py-3 px-4">E-mail do Operador</th>
                       <th className="py-3 px-4">Nível</th>
-                      <th className="py-3 px-4">Missões Autorizadas</th>
+                      <th className="py-3 px-4">Escopo de Acesso</th>
                       <th className="py-3 px-4">Concedido por</th>
                       <th className="py-3 px-4 text-right">Revogar</th>
                     </tr>
@@ -765,6 +815,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                   <tbody>
                     {admins.map(adm => {
                       const isSuper = adm.nivel_acesso === 'super_admin';
+                      const isCoordRegional = adm.nivel_acesso === 'coord_regional';
                       return (
                         <tr key={adm.id} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50">
                           <td className="py-3 px-4 font-bold text-neutral-900 flex items-center gap-2">
@@ -775,15 +826,26 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold flex items-center gap-1 w-max ${
                               isSuper 
                                 ? 'bg-purple-50 border border-purple-100 text-purple-700' 
-                                : 'bg-blue-50 border border-blue-100 text-blue-700'
+                                : isCoordRegional
+                                ? 'bg-blue-50 border border-blue-100 text-blue-700'
+                                : 'bg-emerald-50 border border-emerald-100 text-emerald-700'
                             }`}>
                               <Shield className="w-2.5 h-2.5" />
-                              {isSuper ? 'Super Admin' : 'Admin Comum'}
+                              {isSuper ? 'Super Admin' : isCoordRegional ? 'Coord. Regional' : 'Resp. Missão'}
                             </span>
                           </td>
                           <td className="py-3 px-4 max-w-xs truncate font-semibold text-gray-700">
                             {isSuper ? (
-                              <span className="text-purple-600 font-extrabold">Todas as Missões (Global)</span>
+                              <span className="text-purple-600 font-extrabold">Todas as Regionais e Missões (Global)</span>
+                            ) : isCoordRegional ? (
+                              adm.regionalIds && adm.regionalIds.length > 0 ? (
+                                adm.regionalIds.map(id => {
+                                  const r = regionais.find(x => x.id === id);
+                                  return r ? r.nome : '';
+                                }).filter(Boolean).join(', ')
+                              ) : (
+                                <span className="text-rose-500 font-bold">Nenhuma Regional (Acesso Bloqueado)</span>
+                              )
                             ) : (
                               adm.missaoIds && adm.missaoIds.length > 0 ? (
                                 adm.missaoIds.map(id => {
@@ -807,6 +869,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                                     setAdminEmail(adm.email);
                                     setAdminNivel(adm.nivel_acesso);
                                     setAdminSelectedMissoes(adm.missaoIds || []);
+                                    setAdminSelectedRegionais(adm.regionalIds || []);
                                     setShowAdminForm(true);
                                   }}
                                   className="p-1 hover:bg-gray-100 text-gray-600 rounded transition-colors cursor-pointer"
