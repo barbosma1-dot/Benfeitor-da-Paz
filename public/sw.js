@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shalom-crm-cache-v1';
+const CACHE_NAME = 'shalom-crm-cache-v2';
 const ASSETS = [
   '/',
   '/index.html',
@@ -47,12 +47,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-First Strategy for all static assets to ensure user gets latest edits instantly
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request).then((response) => {
+    fetch(event.request)
+      .then((response) => {
         // Cacheia dinamicamente novas requisições estáticas GET bem sucedidas
         if (response && response.status === 200 && event.request.method === 'GET' && !url.pathname.includes('/chrome-extension/')) {
           const responseToCache = response.clone();
@@ -61,11 +59,17 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return response;
-      }).catch(() => {
-        if (event.request.mode === 'navigate') {
-          return caches.match('/index.html');
-        }
-      });
-    })
+      })
+      .catch(() => {
+        // Fallback to cache if network fails
+        return caches.match(event.request).then((cachedResponse) => {
+          if (cachedResponse) {
+            return cachedResponse;
+          }
+          if (event.request.mode === 'navigate') {
+            return caches.match('/index.html');
+          }
+        });
+      })
   );
 });
