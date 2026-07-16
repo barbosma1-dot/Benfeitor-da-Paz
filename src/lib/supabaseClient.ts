@@ -12,5 +12,12 @@ if (!supabaseUrl || !supabaseAnonKey) {
 
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder-project.supabase.co',
-  supabaseAnonKey || 'placeholder-key'
+  supabaseAnonKey || 'placeholder-key',
+  {
+    auth: {
+      // Evita o travamento conhecido do navigator.locks em Chrome Android / PWA,
+      // onde getSession() pode nunca resolver se um lock anterior não foi liberado.
+      lock: async (_name, _acquireTimeout, fn) => fn(),
+    },
+  }
 );
