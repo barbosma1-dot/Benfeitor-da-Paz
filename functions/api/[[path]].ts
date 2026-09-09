@@ -92,12 +92,15 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
   if (isCoordRegional) {
     // Coordenador Regional: enxerga automaticamente todas as missões das regionais vinculadas a ele
-    const userRegionais = await db.getUsuarioRegionais();
+    // As duas consultas não dependem uma da outra, então são feitas em paralelo.
+    const [userRegionais, todasMissoes] = await Promise.all([
+      db.getUsuarioRegionais(),
+      db.getMissoes(),
+    ]);
     allowedRegionalIds = userRegionais
       .filter(ur => ur.usuario_email.toLowerCase() === email.toLowerCase())
       .map(ur => ur.regional_id);
 
-    const todasMissoes = await db.getMissoes();
     allowedMissaoIds = todasMissoes
       .filter(m => allowedRegionalIds.includes(m.regional_id))
       .map(m => m.id);
@@ -293,6 +296,64 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     }
 
     // === 4. DADOS DO CRM FILTRADOS POR MISSÃO ===
+
+    // BOOTSTRAP: carrega TUDO que o app precisa para abrir em UMA ÚNICA requisição.
+    // Antes, o front-end fazia 11 chamadas separadas (/api/auth + 9 tabelas + /api/stats),
+    // e CADA UMA delas repetia toda a verificação de login/permissão (getUser, checkAdminAccess,
+    // consultas de regional/missão) do zero. Isso multiplicava por 11 o número de idas e vindas
+    // ao Supabase só para abrir a tela. Aqui a autenticação já foi feita uma vez (acima), e as
+    // 11 tabelas são buscadas em paralelo com Promise.all em vez de em série.
+    if (entity === 'bootstrap' && method === 'GET') {
+      await db.gerarNotificacoesAniversario(missaoFilter);
+
+      const allMissoes = await db.getMissoes();
+      const permittedMissoes = isSuperAdmin ? allMissoes : allMissoes.filter(m => allowedMissaoIds.includes(m.id));
+
+      const [
+        benfeitores,
+        tipos,
+        benfeitorias,
+        interacoes,
+        oracoes,
+        mensagens,
+        membros,
+        notificacoes,
+        envios,
+        conversoes,
+        campanhas
+      ] = await Promise.all([
+        db.getBenfeitores(missaoFilter),
+        db.getTipos(),
+        db.getBenfeitorias(missaoFilter),
+        db.getInteracoes(missaoFilter),
+        db.getOracoes(missaoFilter),
+        db.getMensagens(missaoFilter),
+        db.getMembros(missaoFilter),
+        db.getNotificacoes(missaoFilter),
+        db.getEnvios(missaoFilter),
+        db.getConversoes(missaoFilter),
+        db.getCampanhas(missaoFilter),
+      ]);
+
+      const stats = db.buildDashboardStats(benfeitores, benfeitorias, tipos, conversoes, campanhas);
+
+      return new Response(JSON.stringify({
+        email,
+        nivel_acesso: admin.nivel_acesso,
+        missoes: permittedMissoes,
+        missaoIdAtiva: targetMissaoId,
+        benfeitores,
+        tipos,
+        benfeitorias,
+        interacoes,
+        oracoes,
+        mensagens,
+        membros,
+        notificacoes,
+        envios,
+        stats
+      }), { headers });
+    }
 
     // STATS DO DASHBOARD
     if (entity === 'stats' && method === 'GET') {
