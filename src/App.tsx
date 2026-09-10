@@ -7,12 +7,17 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 
 // Importar sub-componentes das views
-import DashboardView from './components/DashboardView.js';
-import BenfeitoresView from './components/BenfeitoresView.js';
-import NotificacoesView from './components/NotificacoesView.js';
-import MensagensView from './components/MensagensView.js';
-import MembrosView from './components/MembrosView.js';
-import AdminView from './components/AdminView.js';
+// Carregados sob demanda (code-splitting): cada view só é baixada quando o usuário
+// realmente clica na aba correspondente, em vez de tudo vir junto no carregamento
+// inicial. BenfeitoresView e MembrosView, por exemplo, arrastam a biblioteca "xlsx"
+// (exportação para Excel), que sozinha é pesada — antes ela baixava mesmo que o
+// usuário só quisesse ver o Dashboard.
+const DashboardView = React.lazy(() => import('./components/DashboardView.js'));
+const BenfeitoresView = React.lazy(() => import('./components/BenfeitoresView.js'));
+const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.js'));
+const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
+const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
+const AdminView = React.lazy(() => import('./components/AdminView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
 
@@ -970,6 +975,11 @@ export default function App() {
                 transition={{ duration: 0.15 }}
                 className="h-full"
               >
+                <React.Suspense fallback={
+                  <div className="flex items-center justify-center h-64 text-gray-400 text-sm font-semibold">
+                    Carregando...
+                  </div>
+                }>
                 {activeTab === 'dashboard' && (
                   <DashboardView 
                     stats={stats} 
@@ -1041,6 +1051,7 @@ export default function App() {
                     userRole={userRole}
                   />
                 )}
+                </React.Suspense>
               </motion.div>
             </AnimatePresence>
           )}
