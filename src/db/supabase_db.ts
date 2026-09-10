@@ -706,9 +706,9 @@ export class SupabaseDB {
   // === AUTOMATIC NOTIFICATIONS OF ANNIVERSARY ===
   public async gerarNotificacoesAniversario(missaoId: MissaoFilter): Promise<void> {
     if (Array.isArray(missaoId)) {
-      for (const mId of missaoId) {
-        await this.gerarNotificacoesAniversario(mId);
-      }
+      // As missões são independentes entre si — processa todas em paralelo,
+      // em vez de esperar uma terminar para começar a próxima.
+      await Promise.all(missaoId.map(mId => this.gerarNotificacoesAniversario(mId)));
       return;
     }
     if (!missaoId || missaoId === 'all') return;
@@ -724,32 +724,47 @@ export class SupabaseDB {
 
     if (error || !benfeitores) return;
 
-    for (const b of benfeitores) {
-      if (!b.data_nascimento) continue;
-      const [bAno, bMes, bDia] = b.data_nascimento.split('-').map(Number);
+    // Antes: 1 consulta (checar existente) + possivelmente 1 inserção, POR CADA
+    // benfeitor aniversariante do mês, uma de cada vez (N+1). Com dezenas de
+    // benfeitores isso significava dezenas de idas e vindas seriais ao banco
+    // toda vez que o app abria. Agora: no máximo 2 consultas no total, não
+    // importa quantos benfeitores tenham aniversário.
+    const aniversariantes = benfeitores.filter(b => {
+      if (!b.data_nascimento) return false;
+      const bMes = Number(b.data_nascimento.split('-')[1]);
+      return bMes === mesHoje;
+    });
 
-      if (bMes === mesHoje) {
-        const dataGatilhoPrefix = `${anoHoje}-${String(bMes).padStart(2, '0')}`;
-        const { data: existing } = await this.client
-          .from('notificacoes_pendentes')
-          .select('id')
-          .eq('missao_id', toUuid(missaoId))
-          .eq('benfeitor_id', b.id)
-          .eq('tipo', 'aniversario')
-          .like('data_gatilho', `${dataGatilhoPrefix}-%`)
-          .maybeSingle();
+    if (aniversariantes.length === 0) return;
 
-        if (!existing) {
-          const data_gatilho = `${anoHoje}-${String(bMes).padStart(2, '0')}-${String(bDia).padStart(2, '0')}`;
-          await this.client.from('notificacoes_pendentes').insert([{
-            missao_id: toUuid(missaoId),
-            benfeitor_id: b.id,
-            tipo: 'aniversario',
-            data_gatilho,
-            status: 'pendente'
-          }]);
-        }
-      }
+    const dataGatilhoPrefix = `${anoHoje}-${String(mesHoje).padStart(2, '0')}`;
+    const idsAniversariantes = aniversariantes.map(b => b.id);
+
+    const { data: existentes } = await this.client
+      .from('notificacoes_pendentes')
+      .select('benfeitor_id')
+      .eq('missao_id', toUuid(missaoId))
+      .eq('tipo', 'aniversario')
+      .in('benfeitor_id', idsAniversariantes)
+      .like('data_gatilho', `${dataGatilhoPrefix}-%`);
+
+    const idsComNotificacao = new Set((existentes || []).map(n => n.benfeitor_id));
+
+    const novasNotificacoes = aniversariantes
+      .filter(b => !idsComNotificacao.has(b.id))
+      .map(b => {
+        const [, , bDiaStr] = b.data_nascimento!.split('-');
+        return {
+          missao_id: toUuid(missaoId),
+          benfeitor_id: b.id,
+          tipo: 'aniversario',
+          data_gatilho: `${dataGatilhoPrefix}-${bDiaStr.padStart(2, '0')}`,
+          status: 'pendente'
+        };
+      });
+
+    if (novasNotificacoes.length > 0) {
+      await this.client.from('notificacoes_pendentes').insert(novasNotificacoes);
     }
   }
 
