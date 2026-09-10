@@ -722,6 +722,32 @@ export default function App() {
           </div>
         </div>
 
+        {/* Seletor Multi-tenant de Missões */}
+        {(userMissoes.length > 0 || userRole === 'super_admin') ? (
+          <div className="px-4 pt-4">
+            <div className="flex items-center gap-1.5 bg-neutral-800/60 border border-neutral-700/60 py-2 px-3 rounded-xl">
+              <Building2 className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
+              <select
+                value={selectedMissaoId}
+                onChange={(e) => {
+                  setSelectedMissaoId(e.target.value);
+                  localStorage.setItem('shalom_selected_missao_id', e.target.value);
+                }}
+                className="w-full bg-transparent border-none text-xs font-bold text-neutral-100 focus:outline-hidden cursor-pointer"
+              >
+                {(userRole === 'super_admin' || userRole === 'coord_regional') && (
+                  <option value="all" className="text-neutral-900">
+                    {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
+                  </option>
+                )}
+                {userMissoes.map(m => (
+                  <option key={m.id} value={m.id} className="text-neutral-900">{m.nome} ({m.estado})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
+
         {/* Links de Navegação */}
         <nav className="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto">
           {sidebarLinks.map(link => {
@@ -836,7 +862,7 @@ export default function App() {
         )}
         
         {/* BARRA SUPERIOR MOBILE & HEADER GERAL */}
-        <header className="bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between flex-shrink-0 z-10 relative">
+        <header className="bg-white border-b border-gray-100 px-6 py-3 flex items-center justify-between flex-shrink-0 z-10 relative">
           
           <div className="flex items-center gap-3">
             {/* Botão Hambúrguer Mobile */}
@@ -847,54 +873,14 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Título Dinâmico do Header */}
-            <div>
-              <h2 className="text-xs uppercase tracking-wider text-gray-400 font-bold font-sans">Comunidade Shalom</h2>
-              <h1 className="text-base font-extrabold text-gray-900 tracking-tight font-sans">
-                {activeTab === 'dashboard' && 'Painel Consolidado de Fidelidade'}
-                {activeTab === 'benfeitores' && 'Cadastro & Atendimento de Benfeitores'}
-                {activeTab === 'notificacoes' && 'Alertas de Envio & Aniversariantes'}
-                {activeTab === 'mensagens' && 'Gabaritos de Mensagens e Templates'}
-                {activeTab === 'membros' && 'Partilha Formativa com Membros da Obra'}
-                {activeTab === 'admin' && 'Painel de Administração de Regionais e Missões'}
-                {activeTab === 'schema' && 'Banco de Dados Supabase (PostgreSQL)'}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Seletor Multi-tenant de Missões */}
-            {(userMissoes.length > 0 || userRole === 'super_admin') ? (
-              <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-150 py-1.5 px-3 rounded-xl">
-                <Building2 className="w-3.5 h-3.5 text-yellow-600" />
-                <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide hidden md:inline">Missão:</span>
-                <select
-                  value={selectedMissaoId}
-                  onChange={(e) => {
-                    setSelectedMissaoId(e.target.value);
-                    localStorage.setItem('shalom_selected_missao_id', e.target.value);
-                  }}
-                  className="bg-transparent border-none text-xs font-bold text-gray-800 focus:outline-hidden cursor-pointer pr-1"
-                >
-                  {(userRole === 'super_admin' || userRole === 'coord_regional') && (
-                    <option value="all">
-                      {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
-                    </option>
-                  )}
-                  {userMissoes.map(m => (
-                    <option key={m.id} value={m.id}>{m.nome} ({m.estado})</option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-
-            {/* Indicador de Status Geral */}
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-yellow-50 border border-yellow-100 rounded-lg text-yellow-800 text-[10px] font-semibold">
-              <span className="w-1.5 h-1.5 bg-yellow-500 rounded-full"></span>
-              Workspace Shalom Ativo
+            {/* Logo + Nome, linha única e fina */}
+            <div className="flex items-center gap-2">
+              <Logo className="w-5 h-5 flex-shrink-0" variant="onLight" />
+              <span className="text-sm font-semibold text-gray-800 tracking-tight font-sans">Benfeitor da Paz</span>
             </div>
           </div>
         </header>
+
 
         {/* CONTAINER DINÂMICO PARA COMPONENTES */}
         <main className="flex-1 overflow-y-auto p-6 bg-[#FAF8F5]">
@@ -1105,6 +1091,32 @@ export default function App() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {/* Seletor Multi-tenant de Missões */}
+              {(userMissoes.length > 0 || userRole === 'super_admin') ? (
+                <div className="mb-4">
+                  <div className="flex items-center gap-1.5 bg-neutral-800/60 border border-neutral-700/60 py-2 px-3 rounded-xl">
+                    <Building2 className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
+                    <select
+                      value={selectedMissaoId}
+                      onChange={(e) => {
+                        setSelectedMissaoId(e.target.value);
+                        localStorage.setItem('shalom_selected_missao_id', e.target.value);
+                      }}
+                      className="w-full bg-transparent border-none text-xs font-bold text-neutral-100 focus:outline-hidden cursor-pointer"
+                    >
+                      {(userRole === 'super_admin' || userRole === 'coord_regional') && (
+                        <option value="all" className="text-neutral-900">
+                          {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
+                        </option>
+                      )}
+                      {userMissoes.map(m => (
+                        <option key={m.id} value={m.id} className="text-neutral-900">{m.nome} ({m.estado})</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
 
               <nav className="flex-1 space-y-1">
                 {sidebarLinks.map(link => {
