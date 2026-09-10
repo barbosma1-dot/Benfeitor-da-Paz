@@ -1,4 +1,4 @@
-const CACHE_NAME = 'benfeitor-da-paz-cache-v4';
+const CACHE_NAME = 'benfeitor-da-paz-cache-v5';
 const ASSETS = [
   '/',
   '/index.html',
@@ -6,14 +6,17 @@ const ASSETS = [
   '/icon-192.png',
   '/icon-512.png',
   '/icon-192-maskable.png',
-  '/icon-512-maskable.png'
+  '/icon-512-maskable.png',
+  '/favicon-32.png',
+  '/brand/dove-brown.png',
+  '/brand/dove-white.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      // Caches each asset individually so that if one fails (e.g. 404 or redirect), 
-      // the entire service worker installation does not fail.
+      // Cacheia cada recurso individualmente para que, se um falhar (404, etc.),
+      // a instalação do Service Worker inteira não seja abortada.
       return Promise.all(
         ASSETS.map((asset) => {
           return cache.add(asset).catch((err) => {
@@ -41,35 +44,67 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  
-  // Ignora chamadas de API, pois as APIs precisam ir à rede diretamente
-  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) {
+
+  // Ignora chamadas de API (sempre precisam ir direto à rede) e requisições de outra origem
+  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin || event.request.method !== 'GET') {
     return;
   }
 
-  // Network-First Strategy for all static assets to ensure user gets latest edits instantly
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        // Cacheia dinamicamente novas requisições estáticas GET bem sucedidas
-        if (response && response.status === 200 && event.request.method === 'GET' && !url.pathname.includes('/chrome-extension/')) {
-          const responseToCache = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return response;
-      })
-      .catch(() => {
-        // Fallback to cache if network fails
-        return caches.match(event.request).then((cachedResponse) => {
-          if (cachedResponse) {
-            return cachedResponse;
+  // ---------------------------------------------------------------------
+  // Arquivos de build do Vite (/assets/*.js, /assets/*.css) têm hash no
+  // nome do arquivo — ou seja, o conteúdo de um arquivo com esse nome
+  // NUNCA muda. Podemos servir 100% do cache (Cache First) sem nunca
+  // checar a rede, o que deixa a abertura do app quase instantânea em
+  // computadores mais fracos ou com internet lenta. Quando há um deploy
+  // novo, os nomes dos arquivos mudam e o cache antigo é limpo no "activate".
+  // ---------------------------------------------------------------------
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           }
-          if (event.request.mode === 'navigate') {
-            return caches.match('/index.html');
-          }
+          return response;
         });
       })
+    );
+    return;
+  }
+
+  // ---------------------------------------------------------------------
+  // Para o restante (HTML, manifest, ícones): Stale-While-Revalidate.
+  // Responde IMEDIATAMENTE com a versão em cache (se existir) para o app
+  // abrir na hora, e em paralelo busca a versão nova na rede para
+  // atualizar o cache para a próxima abertura. Assim o usuário nunca
+  // fica esperando a rede para ver a tela.
+  // ---------------------------------------------------------------------
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      const networkFetch = fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        // Atualiza o cache em segundo plano, mas não faz o usuário esperar por isso
+        networkFetch;
+        return cached;
+      }
+
+      return networkFetch.then((response) => {
+        if (response) return response;
+        if (event.request.mode === 'navigate') {
+          return caches.match('/index.html');
+        }
+      });
+    })
   );
 });
