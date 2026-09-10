@@ -74,7 +74,10 @@ export default function App() {
   // para o useEffect de troca de missão não buscar os mesmos dados de novo logo em seguida.
   const bootstrapMissaoLoadedRef = useRef<string | null>(null);
 
-  // Wrapper seguro de API com injeção de token e missão ativa
+  // Wrapper seguro de API com injeção de token e missão ativa.
+  // Tem um limite de tempo (20s): se o servidor travar ou demorar demais para
+  // responder, a chamada é cancelada e um erro claro é mostrado — em vez do app
+  // ficar girando/carregando para sempre sem nunca dar um retorno ao usuário.
   const apiFetch = async (url: string, options: RequestInit = {}) => {
     const token = sessionToken;
     const headers = {
@@ -82,8 +85,19 @@ export default function App() {
       'X-Missao-Id': selectedMissaoId || '',
       ...(options.headers || {})
     };
-    const res = await fetch(url, { ...options, headers });
-    return res;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(url, { ...options, headers, signal: controller.signal });
+      return res;
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        throw new Error('O servidor demorou demais para responder. Tente novamente em instantes.');
+      }
+      throw e;
+    } finally {
+      clearTimeout(timeoutId);
+    }
   };
 
   // Gancho de Inicialização de Sessão
