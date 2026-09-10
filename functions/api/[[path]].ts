@@ -7,7 +7,7 @@ interface Env {
   GEMINI_API_KEY: string;
 }
 
-export async function onRequest(context: { request: Request; env: Env; params: { path?: string[] } }): Promise<Response> {
+export async function onRequest(context: { request: Request; env: Env; params: { path?: string[] }; waitUntil?: (promise: Promise<any>) => void }): Promise<Response> {
   const headers = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
@@ -34,6 +34,22 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
   // Inicializar o banco de dados Supabase com Service Role para controle centralizado
   const db = new SupabaseDB(supabaseUrl, supabaseKey);
+
+  // Gera as notificações de aniversário do mês em SEGUNDO PLANO, sem atrasar a
+  // resposta. No Cloudflare Pages Functions, waitUntil() deixa a promise
+  // continuar rodando depois da resposta já ter sido enviada ao navegador; se
+  // não estiver disponível (ex: ambiente local), cai para "await" normal.
+  const dispararNotificacoesAniversario = (missao: string | string[]) => {
+    const p = db.gerarNotificacoesAniversario(missao).catch((e) => {
+      console.error('Erro ao gerar notificações de aniversário:', e);
+    });
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(p);
+      return Promise.resolve();
+    }
+    return p;
+  };
+
   const url = new URL(context.request.url);
   const pathSegments = context.params.path || [];
   const method = context.request.method;
@@ -304,7 +320,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     // ao Supabase só para abrir a tela. Aqui a autenticação já foi feita uma vez (acima), e as
     // 11 tabelas são buscadas em paralelo com Promise.all em vez de em série.
     if (entity === 'bootstrap' && method === 'GET') {
-      await db.gerarNotificacoesAniversario(missaoFilter);
+      await dispararNotificacoesAniversario(missaoFilter);
 
       const allMissoes = await db.getMissoes();
       const permittedMissoes = isSuperAdmin ? allMissoes : allMissoes.filter(m => allowedMissaoIds.includes(m.id));
@@ -357,7 +373,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
     // STATS DO DASHBOARD
     if (entity === 'stats' && method === 'GET') {
-      await db.gerarNotificacoesAniversario(missaoFilter);
+      await dispararNotificacoesAniversario(missaoFilter);
       const stats = await db.getDashboardStats(missaoFilter);
       return new Response(JSON.stringify(stats), { headers });
     }
