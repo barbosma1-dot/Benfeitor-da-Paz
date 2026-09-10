@@ -5,6 +5,7 @@ import {
   Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import Logo from './components/Logo.js';
 
 // Importar sub-componentes das views
 // Carregados sob demanda (code-splitting): cada view só é baixada quando o usuário
@@ -648,8 +649,10 @@ export default function App() {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-[#FDFBF7] font-sans">
         <div className="flex flex-col items-center gap-4">
-          <Sparkle className="w-12 h-12 text-yellow-500 animate-spin" />
-          <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando CRM...</h2>
+          <div className="w-16 h-16 p-2">
+            <Logo className="w-full h-full animate-pulse" variant="onLight" />
+          </div>
+          <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando o Benfeitor da Paz...</h2>
         </div>
       </div>
     );
@@ -661,10 +664,10 @@ export default function App() {
         <div className="w-full max-w-md bg-white border border-gray-100 rounded-3xl p-8 shadow-xl text-center space-y-6">
           {/* Logo */}
           <div className="flex flex-col items-center gap-2">
-            <div className="w-16 h-16 rounded-2xl bg-yellow-500 flex items-center justify-center text-white font-bold shadow-lg shadow-yellow-500/20">
-              <Sparkle className="w-8 h-8 text-neutral-950 animate-spin-slow" />
+            <div className="w-16 h-16 rounded-2xl bg-white border-2 border-yellow-500 flex items-center justify-center shadow-lg shadow-yellow-500/20 p-3">
+              <Logo className="w-full h-full" variant="onLight" />
             </div>
-            <h1 className="text-xl font-extrabold text-gray-900 tracking-tight font-sans mt-3">Shalom CRM</h1>
+            <h1 className="text-xl font-extrabold text-neutral-900 tracking-tight font-display mt-3">Benfeitor da Paz</h1>
             <p className="text-xs text-yellow-600 font-bold tracking-widest uppercase font-sans">Portal de Benfeitores</p>
           </div>
 
@@ -708,11 +711,11 @@ export default function App() {
         
         {/* Logo / Nome da Comunidade */}
         <div className="p-6 border-b border-neutral-800 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-yellow-500 flex items-center justify-center text-white font-bold shadow-md shadow-yellow-500/10">
-            <Sparkle className="w-5 h-5 text-neutral-950 animate-spin-slow" />
+          <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center shadow-md shadow-yellow-500/10 p-1.5 flex-shrink-0">
+            <Logo className="w-full h-full" variant="onLight" />
           </div>
           <div>
-            <h1 className="text-sm font-extrabold tracking-wider text-white uppercase font-sans">Shalom CRM</h1>
+            <h1 className="text-sm font-extrabold tracking-wider text-white uppercase font-display">Benfeitor da Paz</h1>
             <p className="text-[10px] text-yellow-500 font-bold tracking-widest uppercase font-sans">Benfeitores</p>
           </div>
         </div>
@@ -811,7 +814,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-neutral-950 animate-pulse" />
               <span className="text-[11px] md:text-xs font-extrabold tracking-tight">
-                Aproveite a experiência completa! Instale o Shalom CRM como aplicativo no seu Computador para acesso instantâneo e alta performance.
+                Aproveite a experiência completa! Instale o Benfeitor da Paz como aplicativo no seu Computador para acesso instantâneo e alta performance.
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -903,7 +906,7 @@ export default function App() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-neutral-900 font-sans">Conexão Pendente com o Banco de Dados</h2>
-                  <p className="text-xs text-neutral-600 font-sans">O Shalom CRM necessita de configuração para funcionar em produção.</p>
+                  <p className="text-xs text-neutral-600 font-sans">O Benfeitor da Paz necessita de configuração para funcionar em produção.</p>
                 </div>
               </div>
               
@@ -1093,8 +1096,10 @@ export default function App() {
             >
               <div className="flex items-center justify-between pb-5 border-b border-neutral-800 mb-4">
                 <div className="flex items-center gap-2">
-                  <Sparkle className="w-5 h-5 text-yellow-500 animate-spin-slow" />
-                  <span className="text-sm font-extrabold text-white">Shalom CRM</span>
+                  <div className="w-6 h-6 bg-white rounded-lg p-1 flex-shrink-0">
+                    <Logo className="w-full h-full" variant="onLight" />
+                  </div>
+                  <span className="text-sm font-extrabold text-white font-display">Benfeitor da Paz</span>
                 </div>
                 <button onClick={() => setIsMobileMenuOpen(false)} className="text-gray-400 hover:text-white">
                   <X className="w-5 h-5" />
@@ -1262,7 +1267,7 @@ export default function App() {
                       <h4 className="text-xs font-bold text-gray-900 font-sans">No Computador (Chrome/Edge)</h4>
                       <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
                         1. Clique no ícone de instalação <span className="font-bold text-neutral-900">⊕</span> na barra de endereços (ao lado da estrela de favoritos).<br />
-                        2. <span className="font-semibold text-neutral-900">Caso o ícone não apareça</span>: clique nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito, vá em <span className="font-bold text-neutral-900">Salvar e compartilhar</span> e selecione <span className="font-semibold text-neutral-900">Instalar aplicativo...</span> (ou <span className="font-semibold text-neutral-900">Instalar Shalom CRM</span>).
+                        2. <span className="font-semibold text-neutral-900">Caso o ícone não apareça</span>: clique nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito, vá em <span className="font-bold text-neutral-900">Salvar e compartilhar</span> e selecione <span className="font-semibold text-neutral-900">Instalar aplicativo...</span> (ou <span className="font-semibold text-neutral-900">Instalar Benfeitor da Paz</span>).
                       </p>
                     </div>
                   </div>
