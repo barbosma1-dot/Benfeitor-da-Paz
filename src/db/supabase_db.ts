@@ -755,12 +755,30 @@ export class SupabaseDB {
 
   // === STATS DO DASHBOARD ===
   public async getDashboardStats(missaoId: MissaoFilter): Promise<DashboardStats> {
-    const benfeitores = await this.getBenfeitores(missaoId);
-    const benfeitorias = await this.getBenfeitorias(missaoId);
-    const tipos = await this.getTipos();
-    const conversoes = await this.getConversoes(missaoId);
-    const campanhas = await this.getCampanhas(missaoId);
+    // As 5 tabelas necessárias são buscadas EM PARALELO.
+    // Antes eram 5 chamadas em série ao Supabase (uma esperando a outra terminar),
+    // o que multiplicava o tempo de resposta deste endpoint por ~5.
+    const [benfeitores, benfeitorias, tipos, conversoes, campanhas] = await Promise.all([
+      this.getBenfeitores(missaoId),
+      this.getBenfeitorias(missaoId),
+      this.getTipos(),
+      this.getConversoes(missaoId),
+      this.getCampanhas(missaoId),
+    ]);
 
+    return this.buildDashboardStats(benfeitores, benfeitorias, tipos, conversoes, campanhas);
+  }
+
+  // Função pura: recebe dados já carregados e só faz o cálculo.
+  // Extraída de getDashboardStats para ser reaproveitada pelo endpoint /api/bootstrap,
+  // que já buscou essas mesmas tabelas uma única vez (evita buscar tudo de novo).
+  public buildDashboardStats(
+    benfeitores: Benfeitor[],
+    benfeitorias: Benfeitoria[],
+    tipos: TipoBenfeitoria[],
+    conversoes: CampanhaConversao[],
+    campanhas: CampanhaPromocao[]
+  ): DashboardStats {
     // 1. Total ativos/inativos
     const totalAtivos = benfeitores.filter(x => x.status === 'ativo').length;
     const totalInativos = benfeitores.filter(x => x.status === 'inativo').length;
