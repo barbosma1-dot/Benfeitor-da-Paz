@@ -1,4 +1,4 @@
-const CACHE_NAME = 'benfeitor-da-paz-cache-v3';
+const CACHE_NAME = 'benfeitor-da-paz-cache-v4';
 const ASSETS = [
   '/',
   '/index.html',
