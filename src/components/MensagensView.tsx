@@ -263,7 +263,7 @@ export default function MensagensView({
                       S
                     </div>
                     <div>
-                      <p className="text-[11px] font-bold text-gray-800">Comunidade Shalom CRM</p>
+                      <p className="text-[11px] font-bold text-gray-800">Benfeitor da Paz</p>
                       <p className="text-[8px] text-gray-400">Online</p>
                     </div>
                   </div>
