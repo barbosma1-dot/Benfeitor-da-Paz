@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shalom-crm-cache-v2';
+const CACHE_NAME = 'benfeitor-da-paz-cache-v3';
 const ASSETS = [
   '/',
   '/index.html',
