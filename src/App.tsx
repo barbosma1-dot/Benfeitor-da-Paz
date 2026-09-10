@@ -810,24 +810,27 @@ export default function App() {
       {/* PAINEL DE CONTEÚDO PRINCIPAL */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
 
-        {/* Aviso de instalação: discreto, só aparece 1x por sessão e some sozinho.
-            O convite para instalar continua sempre disponível e sem chamar tanta
-            atenção nos botões "Instalar no Computador" / "Como Instalar" do menu lateral. */}
+        {/* Aviso de instalação: discreto, com a logo da marca, alinhado e com
+            padding correto. Só aparece 1x por sessão e some sozinho — o
+            convite para instalar continua sempre disponível nos botões
+            "Instalar no Computador" / "Como Instalar" do menu lateral. */}
         {!isStandalone && showInstallBanner && (
-          <div className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 px-4 py-1.5 flex items-center justify-between flex-shrink-0 text-[11px]">
-            <span className="flex items-center gap-1.5 truncate">
-              <Monitor className="w-3 h-3 flex-shrink-0 text-neutral-400" />
-              Instale o app pelo menu lateral para abrir mais rápido.
-            </span>
+          <div className="flex items-center justify-between gap-3 flex-shrink-0 bg-[#FDF6EC] border-b border-[#5D4037]/15 px-4 py-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Logo className="w-5 h-5 flex-shrink-0" variant="onLight" />
+              <span className="text-[12px] leading-none text-[#5D4037]/80 font-medium truncate">
+                Instale o app pelo menu lateral para abrir mais rápido.
+              </span>
+            </div>
             <button
               onClick={() => {
                 localStorage.setItem('shalom_hide_install_banner', '1');
                 setShowInstallBanner(false);
               }}
-              className="p-1 hover:bg-neutral-200 rounded-full text-neutral-400 hover:text-neutral-700 transition-colors cursor-pointer flex-shrink-0"
+              className="p-1 -m-1 hover:bg-[#5D4037]/10 rounded-full text-[#5D4037]/50 hover:text-[#5D4037] transition-colors cursor-pointer flex-shrink-0 flex items-center justify-center"
               title="Fechar aviso"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
