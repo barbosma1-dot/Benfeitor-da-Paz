@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
@@ -65,6 +65,10 @@ export default function App() {
   const [isStandalone, setIsStandalone] = useState(false);
   const [showInstallBanner, setShowInstallBanner] = useState(true);
 
+  // Guarda a missão cujos dados já vieram junto com a chamada inicial a /api/bootstrap,
+  // para o useEffect de troca de missão não buscar os mesmos dados de novo logo em seguida.
+  const bootstrapMissaoLoadedRef = useRef<string | null>(null);
+
   // Wrapper seguro de API com injeção de token e missão ativa
   const apiFetch = async (url: string, options: RequestInit = {}) => {
     const token = sessionToken;
@@ -123,13 +127,33 @@ export default function App() {
     };
   }, []);
 
+  // Aplica de uma vez só a resposta de /api/bootstrap nos estados do CRM.
+  const applyBootstrapPayload = (data: any) => {
+    setBenfeitores(data.benfeitores || []);
+    setTipos(data.tipos || []);
+    setBenfeitorias(data.benfeitorias || []);
+    setInteracoes(data.interacoes || []);
+    setOracoes(data.oracoes || []);
+    setMensagens(data.mensagens || []);
+    setMembros(data.membros || []);
+    setNotificacoes(data.notificacoes || []);
+    setEnvios(data.envios || []);
+    if (data.stats) setStats(data.stats);
+  };
+
   const verifyBackendAuth = async (token: string) => {
     try {
       // Trava-de-segurança: se o backend (ou o Supabase, caso esteja pausado/lento)
-      // não responder em 15s, cancela a chamada em vez de travar a tela para sempre.
+      // não responder em 20s, cancela a chamada em vez de travar a tela para sempre.
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
-      const res = await fetch('/api/auth', {
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+      // ANTES: /api/auth + 9 tabelas + /api/stats = 11 chamadas HTTP, cada uma
+      // reautenticando o usuário do zero (getUser + checagem de admin + consultas
+      // de regional/missão) e o dashboard recalculando estatísticas buscando 5
+      // tabelas inteiras de novo. AGORA: uma única chamada a /api/bootstrap faz a
+      // autenticação uma vez só e devolve login + todos os dados + estatísticas juntos.
+      const res = await fetch('/api/bootstrap', {
         headers: { 'Authorization': `Bearer ${token}` },
         signal: controller.signal,
       });
@@ -138,17 +162,28 @@ export default function App() {
         const data = await res.json();
         setUserRole(data.nivel_acesso);
         setUserMissoes(data.missoes || []);
-        
+
         const savedMissaoId = localStorage.getItem('shalom_selected_missao_id');
         const canUseAll = data.nivel_acesso === 'super_admin' || data.nivel_acesso === 'coord_regional';
-        const isSavedValid = data.missoes.some((m: any) => m.id === savedMissaoId) || (canUseAll && savedMissaoId === 'all');
-        
-        if (savedMissaoId && isSavedValid) {
+        const isSavedValid = (data.missoes || []).some((m: any) => m.id === savedMissaoId) || (canUseAll && savedMissaoId === 'all');
+
+        if (savedMissaoId && isSavedValid && savedMissaoId !== data.missaoIdAtiva) {
+          // A missão salva pelo usuário é diferente da que o servidor usou como padrão.
+          // Só nesse caso (troca de missão salva) é preciso uma segunda chamada,
+          // já filtrada por ela — o useEffect de troca de missão cuida disso.
+          setLoadingData(false);
+          setLoadingStats(false);
           setSelectedMissaoId(savedMissaoId);
         } else {
-          const defaultMissao = data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes[0]?.id || '');
-          setSelectedMissaoId(defaultMissao);
-          localStorage.setItem('shalom_selected_missao_id', defaultMissao);
+          const finalMissaoId = data.missaoIdAtiva || (data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes?.[0]?.id || ''));
+          localStorage.setItem('shalom_selected_missao_id', finalMissaoId);
+          applyBootstrapPayload(data);
+          setLoadingData(false);
+          setLoadingStats(false);
+          // Esses dados já foram carregados agora — evita que o useEffect abaixo
+          // dispare uma segunda busca idêntica assim que selectedMissaoId for definido.
+          bootstrapMissaoLoadedRef.current = finalMissaoId;
+          setSelectedMissaoId(finalMissaoId);
         }
         setIsAuthenticated(true);
       } else {
@@ -246,66 +281,30 @@ export default function App() {
     }
   };
 
-  // Carregar todos os dados ao iniciar
+  // Carregar todos os dados ao iniciar (ou ao trocar de missão).
+  // ANTES: 9 chamadas HTTP separadas (uma por tabela), cada uma reautenticando o
+  // usuário do zero no servidor. AGORA: uma única chamada a /api/bootstrap, que já
+  // busca as 9 tabelas em paralelo no servidor depois de autenticar uma vez só.
   const loadAllData = async () => {
     setLoadingData(true);
+    setLoadingStats(true);
     setApiError(null);
     try {
-      const endpoints = [
-        '/api/benfeitores',
-        '/api/tipos',
-        '/api/benfeitorias',
-        '/api/interacoes',
-        '/api/oracoes',
-        '/api/mensagens',
-        '/api/membros',
-        '/api/notificacoes',
-        '/api/envios'
-      ];
-
-      const fetches = endpoints.map(async (url) => {
-        const res = await apiFetch(url);
-        const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
-        if (!res.ok) {
-          throw new Error(data.error || `Erro de servidor: ${res.status}`);
-        }
-        if (data && data.error) {
-          throw new Error(data.error);
-        }
-        return data;
-      });
-
-      const results = await Promise.allSettled(fetches);
-
-      let hasError = false;
-      let errorMsg = '';
-
-      results.forEach((res) => {
-        if (res.status === 'rejected') {
-          hasError = true;
-          errorMsg = res.reason?.message || 'Falha de conexão com as APIs de banco de dados.';
-        }
-      });
-
-      if (hasError) {
-        setApiError(errorMsg);
-        return;
+      const res = await apiFetch('/api/bootstrap');
+      const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
+      if (!res.ok) {
+        throw new Error(data.error || `Erro de servidor: ${res.status}`);
       }
-
-      if (results[0].status === 'fulfilled') setBenfeitores(results[0].value);
-      if (results[1].status === 'fulfilled') setTipos(results[1].value);
-      if (results[2].status === 'fulfilled') setBenfeitorias(results[2].value);
-      if (results[3].status === 'fulfilled') setInteracoes(results[3].value);
-      if (results[4].status === 'fulfilled') setOracoes(results[4].value);
-      if (results[5].status === 'fulfilled') setMensagens(results[5].value);
-      if (results[6].status === 'fulfilled') setMembros(results[6].value);
-      if (results[7].status === 'fulfilled') setNotificacoes(results[7].value);
-      if (results[8].status === 'fulfilled') setEnvios(results[8].value);
+      if (data && data.error) {
+        throw new Error(data.error);
+      }
+      applyBootstrapPayload(data);
     } catch (e: any) {
       console.error('Erro ao buscar dados da API:', e);
       setApiError(e.message || 'Erro de rede ou permissão ao carregar os dados.');
     } finally {
       setLoadingData(false);
+      setLoadingStats(false);
     }
   };
 
@@ -334,15 +333,20 @@ export default function App() {
 
   useEffect(() => {
     if (isAuthenticated && selectedMissaoId) {
+      if (bootstrapMissaoLoadedRef.current === selectedMissaoId) {
+        // Esses dados já vieram junto com a chamada inicial a /api/bootstrap —
+        // evita disparar uma segunda busca idêntica logo em seguida.
+        bootstrapMissaoLoadedRef.current = null;
+        return;
+      }
       loadAllData();
-      loadStats();
     }
   }, [isAuthenticated, selectedMissaoId]);
 
-  // Atalho para forçar recarga de tudo
+  // Atalho para forçar recarga de tudo (dados + estatísticas já vêm juntos)
   const handleFullSync = async () => {
     setApiError(null);
-    await Promise.all([loadAllData(), loadStats()]);
+    await loadAllData();
   };
 
   // Redirecionamento inteligente entre views
