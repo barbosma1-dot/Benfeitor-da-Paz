@@ -69,7 +69,9 @@ export default function App() {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
-  const [showInstallBanner, setShowInstallBanner] = useState(true);
+  const [showInstallBanner, setShowInstallBanner] = useState(
+    () => localStorage.getItem('shalom_hide_install_banner') !== '1'
+  );
 
   // Guarda a missão cujos dados já vieram junto com a chamada inicial a /api/bootstrap,
   // para o useEffect de troca de missão não buscar os mesmos dados de novo logo em seguida.
@@ -807,31 +809,26 @@ export default function App() {
 
       {/* PAINEL DE CONTEÚDO PRINCIPAL */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        
-        {/* Banner de Incentivo à Instalação PWA */}
+
+        {/* Aviso de instalação: discreto, só aparece 1x por sessão e some sozinho.
+            O convite para instalar continua sempre disponível e sem chamar tanta
+            atenção nos botões "Instalar no Computador" / "Como Instalar" do menu lateral. */}
         {!isStandalone && showInstallBanner && (
-          <div className="bg-gradient-to-r from-yellow-500 via-amber-500 to-yellow-600 text-neutral-950 px-6 py-2.5 flex items-center justify-between flex-shrink-0 shadow-md">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-neutral-950 animate-pulse" />
-              <span className="text-[11px] md:text-xs font-extrabold tracking-tight">
-                Aproveite a experiência completa! Instale o Benfeitor da Paz como aplicativo no seu Computador para acesso instantâneo e alta performance.
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={handleInstallApp}
-                className="px-3 py-1 bg-neutral-950 text-yellow-400 hover:bg-neutral-900 active:scale-95 transition-all rounded-lg text-[10px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <Monitor className="w-3 h-3" /> Instalar Agora
-              </button>
-              <button 
-                onClick={() => setShowInstallBanner(false)}
-                className="p-1 hover:bg-black/10 rounded-full text-neutral-950/70 hover:text-neutral-950 transition-colors cursor-pointer"
-                title="Fechar aviso"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+          <div className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 px-4 py-1.5 flex items-center justify-between flex-shrink-0 text-[11px]">
+            <span className="flex items-center gap-1.5 truncate">
+              <Monitor className="w-3 h-3 flex-shrink-0 text-neutral-400" />
+              Instale o app pelo menu lateral para abrir mais rápido.
+            </span>
+            <button
+              onClick={() => {
+                localStorage.setItem('shalom_hide_install_banner', '1');
+                setShowInstallBanner(false);
+              }}
+              className="p-1 hover:bg-neutral-200 rounded-full text-neutral-400 hover:text-neutral-700 transition-colors cursor-pointer flex-shrink-0"
+              title="Fechar aviso"
+            >
+              <X className="w-3 h-3" />
+            </button>
           </div>
         )}
         
