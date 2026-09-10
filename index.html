@@ -23,8 +23,16 @@
     <!-- Service Worker Registration -->
     <script>
       if ('serviceWorker' in navigator) {
-        // Se houver uma atualização ativa no SW, força a recarga da página para aplicar as alterações
+        // Trava de segurança contra loop de reload: só permite UM reload
+        // automático por aba a cada carregamento de página. Sem isso, se por
+        // qualquer motivo o 'controllerchange' disparasse mais de uma vez
+        // (ex.: uma corrida entre a instalação do SW e o carregamento da
+        // própria página), a aba entraria num ciclo de recarregar-travar-
+        // recarregar que consome CPU e trava o navegador — foi exatamente
+        // isso que causou o travamento anterior.
         navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (sessionStorage.getItem('sw-reloaded') === '1') return;
+          sessionStorage.setItem('sw-reloaded', '1');
           window.location.reload();
         });
 
@@ -32,7 +40,7 @@
           navigator.serviceWorker.register('/sw.js')
             .then((reg) => {
               console.log('Service Worker registrado com sucesso:', reg.scope);
-              // Força verificação de novas versões do sw.js no servidor a cada carregamento
+              // Verifica se há uma versão nova do sw.js no servidor a cada carregamento
               reg.update();
             })
             .catch((err) => {
