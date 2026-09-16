@@ -17,7 +17,7 @@
 import * as XLSX from 'xlsx';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema
-} from '../../schemas/providencia';
+} from '../../schemas/schemas_providencia';
 
 // ============================================================================
 // Tipos
@@ -53,6 +53,10 @@ export interface ImportMembroRow {
   data_saida?: string;
   situacao: 'ativo' | 'inativo';
   centro_evangelizacao?: string;
+  // "GRUPO DE DIFUSÃO" por MEMBRO (aba Cadastro de Membros) — distinto do
+  // campo de mesmo nome em Cadastro de Grupos. Exclui o membro da contagem
+  // QTD do Resumo quando SIM.
+  grupo_difusao?: boolean;
 }
 
 export interface ImportLancamentoRow {
@@ -322,7 +326,8 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
       is_vocacionado: parseSimNao(col(row, colMap, 'VOCACIONADO')),
       data_saida: parseDateCell(col(row, colMap, 'DATA DE SAÍDA')),
       situacao: situacaoTexto === 'INATIVO' ? 'inativo' : 'ativo',
-      centro_evangelizacao: col(row, colMap, 'CENTRO DE EVANGELIZAÇÃO') || undefined
+      centro_evangelizacao: col(row, colMap, 'CENTRO DE EVANGELIZAÇÃO') || undefined,
+      grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
     };
     const check = ImportMembroRowSchema.safeParse(item);
     if (!check.success) {
@@ -400,6 +405,7 @@ export interface ExportMembro {
   is_formador_pessoal: boolean; is_pastor_grupo: boolean; is_nucleo_grupo: boolean;
   is_acompanhador_vocacional: boolean; is_vocacionado: boolean; data_saida?: string;
   situacao: 'ativo' | 'inativo'; centro_evangelizacao?: string; formador_pastor_do_grupo?: string;
+  grupo_difusao?: boolean;
 }
 export interface ExportLancamento {
   membro_nome?: string; membro_ref_externo_id?: string; data_recebimento?: string;
@@ -544,7 +550,7 @@ export function computeResumoSections(
     const rows: ResumoSectionRow[] = [];
     for (let mes = 1; mes <= 12; mes++) {
       const fimDoMes = new Date(anoResolvido, mes, 0); // último dia do mês
-      const membrosElegiveis = membros.filter(m => sec.criterio(m) && membroAtivoNoMes(m, fimDoMes));
+      const membrosElegiveis = membros.filter(m => sec.criterio(m) && !m.grupo_difusao && membroAtivoNoMes(m, fimDoMes));
       const refsElegiveis = new Set(
         membrosElegiveis.map(m => normalizeRefIdLocal(m.ref_externo_id)).filter((x): x is string => !!x)
       );
@@ -640,6 +646,7 @@ export function exportProvidenciaWorkbook(data: {
     { manual: true, header: 'ACOMPANHADOR VOCACIONAL' }, { manual: true, header: 'VOCACIONADO' },
     { manual: true, header: 'DATA DE SAÍDA' }, { manual: false, header: 'SITUAÇÃO' },
     { manual: true, header: 'CENTRO DE EVANGELIZAÇÃO' },
+    { manual: true, header: 'GRUPO DE DIFUSÃO' },
     { manual: false, header: 'FORMADOR COMUNITÁRIO/ \nPASTOR DE GRUPO' },
     { manual: false, header: 'MÊS ANIVERSÁRIO' }
   ], data.membros.map((m, i) => [
@@ -651,7 +658,7 @@ export function exportProvidenciaWorkbook(data: {
     m.is_nucleo_grupo ? 'SIM' : '', m.is_acompanhador_vocacional ? 'SIM' : '',
     m.is_vocacionado ? 'SIM' : '',
     m.data_saida || '', m.situacao === 'inativo' ? 'Inativo' : 'Ativo',
-    m.centro_evangelizacao || '', m.formador_pastor_do_grupo || '',
+    m.centro_evangelizacao || '', m.grupo_difusao ? 'SIM' : 'NÃO', m.formador_pastor_do_grupo || '',
     mesAniversario(m.data_nascimento)
   ]));
 
