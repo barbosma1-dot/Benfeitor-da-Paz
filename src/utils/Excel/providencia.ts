@@ -490,6 +490,10 @@ export interface ResumoSectionRow {
   qtdPartilhas: number;
   percPartilha: number;
   valorRealizado: number;
+  /** Só preenchido nas 3 seções que têm VALOR PREVISTO na planilha original
+   * (CAL-10%, CAL-5%, OBRA-10%) — vem de metas_providencia, digitado manualmente. */
+  valorPrevisto?: number;
+  percRealizacao?: number;
 }
 export interface ResumoSection {
   titulo: string;
@@ -498,17 +502,20 @@ export interface ResumoSection {
 }
 
 type CampoValor = 'valor_10' | 'valor_5';
+type MetaSecaoId = 'CAL_10' | 'CAL_5' | 'OBRA_10';
 interface DefinicaoSecao {
   titulo: string;
   qtdLabel: string;
   criterio: (m: ExportMembro) => boolean;
   campo: CampoValor;
+  /** Só as 3 seções com VALOR PREVISTO na planilha original têm isso. */
+  metaId?: MetaSecaoId;
 }
 
 const SECOES_RESUMO: DefinicaoSecao[] = [
-  { titulo: 'CAL - 10%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_10' },
-  { titulo: 'CAL - 5%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_5' },
-  { titulo: 'OBRA - 10%', qtdLabel: 'QTD OBRA', criterio: m => m.tipo_membro === 'Obra', campo: 'valor_10' },
+  { titulo: 'CAL - 10%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_10', metaId: 'CAL_10' },
+  { titulo: 'CAL - 5%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_5', metaId: 'CAL_5' },
+  { titulo: 'OBRA - 10%', qtdLabel: 'QTD OBRA', criterio: m => m.tipo_membro === 'Obra', campo: 'valor_10', metaId: 'OBRA_10' },
   { titulo: 'FORMADOR COMUNITÁRIO E FORMADOR ASSISTENTE - 10%', qtdLabel: 'QTD FC + FA', criterio: m => m.is_formador_comunitario || m.is_formador_assistente, campo: 'valor_10' },
   { titulo: 'FORMADOR COMUNITÁRIO E FORMADOR ASSISTENTE - 5%', qtdLabel: 'QTD FC + FA', criterio: m => m.is_formador_comunitario || m.is_formador_assistente, campo: 'valor_5' },
   { titulo: 'PASTOR E NÚCLEO DE GRUPO - 10%', qtdLabel: 'PASTOR E NÚCLEO', criterio: m => m.is_pastor_grupo || m.is_nucleo_grupo, campo: 'valor_10' },
@@ -542,7 +549,10 @@ function deduzirAno(lancamentos: ExportLancamento[]): number {
 export function computeResumoSections(
   membros: ExportMembro[],
   lancamentos: ExportLancamento[],
-  ano?: number
+  ano?: number,
+  /** Metas mensais (VALOR PREVISTO), chave `${metaId}-${mes}` -> valor.
+   * Só usada pelas 3 seções que têm metaId (CAL-10%, CAL-5%, OBRA-10%). */
+  metas?: Record<string, number>
 ): { ano: number; sections: ResumoSection[] } {
   const anoResolvido = ano ?? deduzirAno(lancamentos);
 
@@ -570,12 +580,17 @@ export function computeResumoSections(
       }
 
       const qtd = membrosElegiveis.length;
+      const valorPrevisto = sec.metaId ? metas?.[`${sec.metaId}-${mes}`] : undefined;
       rows.push({
         mes,
         qtd,
         qtdPartilhas: partilhantes.size,
         percPartilha: qtd > 0 ? partilhantes.size / qtd : 0,
-        valorRealizado
+        valorRealizado,
+        ...(sec.metaId ? {
+          valorPrevisto: valorPrevisto ?? 0,
+          percRealizacao: valorPrevisto ? valorRealizado / valorPrevisto : undefined
+        } : {})
       });
     }
     return { titulo: sec.titulo, qtdLabel: sec.qtdLabel, rows };
@@ -591,17 +606,16 @@ function resumoSectionsToAoa(ano: number, sections: ResumoSection[]): any[][] {
     ['ANO:', ano]
   ];
   for (const sec of sections) {
+    const temMeta = sec.rows.some(r => r.valorPrevisto !== undefined);
     aoa.push([]);
     aoa.push([sec.titulo]);
-    aoa.push(['MÊS', sec.qtdLabel, 'QTD DE PARTILHAS', '% PARTILHA', 'VALOR REALIZADO']);
+    aoa.push(temMeta
+      ? ['MÊS', sec.qtdLabel, 'QTD DE PARTILHAS', '% PARTILHA', 'VALOR PREVISTO', 'VALOR REALIZADO', '% REALIZAÇÃO']
+      : ['MÊS', sec.qtdLabel, 'QTD DE PARTILHAS', '% PARTILHA', 'VALOR REALIZADO']);
     for (const row of sec.rows) {
-      aoa.push([
-        MESES_PT[row.mes - 1],
-        row.qtd,
-        row.qtdPartilhas,
-        row.percPartilha,
-        row.valorRealizado
-      ]);
+      aoa.push(temMeta
+        ? [MESES_PT[row.mes - 1], row.qtd, row.qtdPartilhas, row.percPartilha, row.valorPrevisto, row.valorRealizado, row.percRealizacao ?? '']
+        : [MESES_PT[row.mes - 1], row.qtd, row.qtdPartilhas, row.percPartilha, row.valorRealizado]);
     }
   }
   return aoa;
@@ -614,6 +628,8 @@ export function exportProvidenciaWorkbook(data: {
   /** Ano de referência do Resumo. Se omitido, é deduzido do ano mais
    * frequente em `lancamentos[].data_recebimento` (fallback: ano corrente). */
   ano?: number;
+  /** Metas mensais (VALOR PREVISTO), chave `${metaId}-${mes}` -> valor. */
+  metas?: Record<string, number>;
 }): Blob {
   const wb = XLSX.utils.book_new();
 
@@ -677,7 +693,7 @@ export function exportProvidenciaWorkbook(data: {
   ]));
 
   // --- Resumo (motor completo — ver computeResumoSections acima) ---
-  const { ano, sections } = computeResumoSections(data.membros, data.lancamentos, data.ano);
+  const { ano, sections } = computeResumoSections(data.membros, data.lancamentos, data.ano, data.metas);
   const wsResumo = XLSX.utils.aoa_to_sheet(resumoSectionsToAoa(ano, sections));
   XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
 
