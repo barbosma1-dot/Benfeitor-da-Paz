@@ -19,6 +19,7 @@ const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.
 const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
 const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
+const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
 
@@ -29,7 +30,7 @@ import {
   NivelAcesso
 } from './types.js';
 
-type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'admin';
+type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'providencia' | 'admin';
 
 export default function App() {
   
@@ -644,6 +645,7 @@ export default function App() {
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
+    { id: 'providencia', label: 'Central de Sincronização', icon: Database },
     { id: 'admin', label: 'Painel de Administração', icon: Shield }
   ];
 
@@ -1043,6 +1045,13 @@ export default function App() {
                     onSyncMembros={handleSyncMembros}
                     onAddEnvio={handleAddEnvio}
                     loading={syncingMembros}
+                  />
+                )}
+
+                {activeTab === 'providencia' && (
+                  <ProvidenciaSyncView
+                    token={sessionToken || ''}
+                    selectedMissaoId={selectedMissaoId}
                   />
                 )}
 
