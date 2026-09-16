@@ -451,10 +451,8 @@ function mesAniversario(dataNascimento?: string): number | '' {
 //
 // Ficam de fora do escopo (domínios de dado ainda não mapeados):
 //  - "BENFEITOR DA PAZ" (vem do Cadastro de Benfeitores, fora de
-//    grupos/membros/lançamentos-CB);
-//  - "COMUNIDADE DE VIDA" (tabela de contagem por papel, não é 10%/5%);
-//  - VALOR PREVISTO / % DE REALIZAÇÃO de CAL e OBRA (dependem de uma tabela
-//    de valor-por-CV que não existe no banco ainda).
+//    grupos/membros/lançamentos-CB).
+// (VALOR PREVISTO/% REALIZAÇÃO e COMUNIDADE DE VIDA já implementados abaixo.)
 // ============================================================================
 
 const MESES_PT = [
@@ -499,6 +497,62 @@ export interface ResumoSection {
   titulo: string;
   qtdLabel: string;
   rows: ResumoSectionRow[];
+}
+
+// ----------------------------------------------------------------------------
+// "COMUNIDADE DE VIDA" — tabela de contagem por papel de liderança, dentro do
+// subconjunto de membros com CV = "SIM". Estrutura diferente das seções
+// 10%/5% acima (sem valor monetário, sem % de partilha); reproduz fielmente
+// as fórmulas originais da aba Resumo (COUNTIFS por coluna V/X de entrada/
+// saída, SEM excluir "grupo de difusão" — essa exclusão só existe nas seções
+// de valor_10/valor_5, não aqui).
+// ============================================================================
+
+export interface ResumoComunidadeVidaRow {
+  mes: number; // 1-12
+  quantidadeCV: number;
+  formadorComunitario: number;
+  formadorAssistente: number;
+  formadorPessoal: number;
+  pastorGrupo: number;
+  nucleoGrupo: number;
+  acompanhadorVocacional: number;
+}
+
+const PAPEIS_COMUNIDADE_VIDA: { label: string; key: keyof Omit<ResumoComunidadeVidaRow, 'mes' | 'quantidadeCV'>; criterio: (m: ExportMembro) => boolean }[] = [
+  { label: 'FORMADOR COMUNITÁRIO', key: 'formadorComunitario', criterio: m => m.is_formador_comunitario },
+  { label: 'FORMADOR ASSISTENTE', key: 'formadorAssistente', criterio: m => m.is_formador_assistente },
+  { label: 'FORMADOR PESSOAL', key: 'formadorPessoal', criterio: m => m.is_formador_pessoal },
+  { label: 'PASTOR DE GRUPO', key: 'pastorGrupo', criterio: m => m.is_pastor_grupo },
+  { label: 'NÚCLEO DE GRUPO', key: 'nucleoGrupo', criterio: m => m.is_nucleo_grupo },
+  { label: 'ACOMPANHADOR VOCACIONAL', key: 'acompanhadorVocacional', criterio: m => m.is_acompanhador_vocacional }
+];
+
+function isCvSim(m: ExportMembro): boolean {
+  return normalizeHeader(m.cv) === 'SIM';
+}
+
+export function computeComunidadeVidaSection(
+  membros: ExportMembro[],
+  ano: number
+): ResumoComunidadeVidaRow[] {
+  const rows: ResumoComunidadeVidaRow[] = [];
+  for (let mes = 1; mes <= 12; mes++) {
+    const fimDoMes = new Date(ano, mes, 0);
+    const membrosCvAtivos = membros.filter(m => isCvSim(m) && membroAtivoNoMes(m, fimDoMes));
+
+    const row: ResumoComunidadeVidaRow = {
+      mes,
+      quantidadeCV: membrosCvAtivos.length,
+      formadorComunitario: 0, formadorAssistente: 0, formadorPessoal: 0,
+      pastorGrupo: 0, nucleoGrupo: 0, acompanhadorVocacional: 0
+    };
+    for (const papel of PAPEIS_COMUNIDADE_VIDA) {
+      row[papel.key] = membrosCvAtivos.filter(papel.criterio).length;
+    }
+    rows.push(row);
+  }
+  return rows;
 }
 
 type CampoValor = 'valor_10' | 'valor_5';
@@ -553,7 +607,7 @@ export function computeResumoSections(
   /** Metas mensais (VALOR PREVISTO), chave `${metaId}-${mes}` -> valor.
    * Só usada pelas 3 seções que têm metaId (CAL-10%, CAL-5%, OBRA-10%). */
   metas?: Record<string, number>
-): { ano: number; sections: ResumoSection[] } {
+): { ano: number; sections: ResumoSection[]; comunidadeVida: ResumoComunidadeVidaRow[] } {
   const anoResolvido = ano ?? deduzirAno(lancamentos);
 
   const sections = SECOES_RESUMO.map(sec => {
@@ -596,10 +650,12 @@ export function computeResumoSections(
     return { titulo: sec.titulo, qtdLabel: sec.qtdLabel, rows };
   });
 
-  return { ano: anoResolvido, sections };
+  const comunidadeVida = computeComunidadeVidaSection(membros, anoResolvido);
+
+  return { ano: anoResolvido, sections, comunidadeVida };
 }
 
-function resumoSectionsToAoa(ano: number, sections: ResumoSection[]): any[][] {
+function resumoSectionsToAoa(ano: number, sections: ResumoSection[], comunidadeVida: ResumoComunidadeVidaRow[]): any[][] {
   const aoa: any[][] = [
     ['RESUMO DO SETOR DA PROVIDÊNCIA'],
     [],
@@ -618,6 +674,17 @@ function resumoSectionsToAoa(ano: number, sections: ResumoSection[]): any[][] {
         : [MESES_PT[row.mes - 1], row.qtd, row.qtdPartilhas, row.percPartilha, row.valorRealizado]);
     }
   }
+
+  aoa.push([]);
+  aoa.push(['COMUNIDADE DE VIDA']);
+  aoa.push(['MÊS', 'QUANTIDADE CV', 'FORMADOR COMUNITÁRIO', 'FORMADOR ASSISTENTE', 'FORMADOR PESSOAL', 'PASTOR DE GRUPO', 'NÚCLEO DE GRUPO', 'ACOMPANHADOR VOCACIONAL']);
+  for (const row of comunidadeVida) {
+    aoa.push([
+      MESES_PT[row.mes - 1], row.quantidadeCV, row.formadorComunitario, row.formadorAssistente,
+      row.formadorPessoal, row.pastorGrupo, row.nucleoGrupo, row.acompanhadorVocacional
+    ]);
+  }
+
   return aoa;
 }
 
@@ -693,8 +760,8 @@ export function exportProvidenciaWorkbook(data: {
   ]));
 
   // --- Resumo (motor completo — ver computeResumoSections acima) ---
-  const { ano, sections } = computeResumoSections(data.membros, data.lancamentos, data.ano, data.metas);
-  const wsResumo = XLSX.utils.aoa_to_sheet(resumoSectionsToAoa(ano, sections));
+  const { ano, sections, comunidadeVida } = computeResumoSections(data.membros, data.lancamentos, data.ano, data.metas);
+  const wsResumo = XLSX.utils.aoa_to_sheet(resumoSectionsToAoa(ano, sections, comunidadeVida));
   XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
