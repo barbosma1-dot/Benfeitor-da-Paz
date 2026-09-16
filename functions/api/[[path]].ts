@@ -1,4 +1,5 @@
 import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
+import { ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema, validarLote } from '../../src/schemas/providencia';
 import { GoogleGenAI } from '@google/genai';
 
 interface Env {
@@ -549,12 +550,33 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       const body: any = await context.request.json();
       const relatorio: any = { grupos: 0, membros: 0, lancamentos: 0, avisos: [] as string[] };
 
+      if (!Array.isArray(body?.grupos) || !Array.isArray(body?.membros) || !Array.isArray(body?.lancamentos)) {
+        return new Response(JSON.stringify({
+          erro: 'Payload inválido: esperava { grupos: [], membros: [], lancamentos: [] }.'
+        }), { status: 400, headers });
+      }
+
+      // Validação Zod dos dados vindos do Excel (garante que o payload bate
+      // com as interfaces ImportGrupoRow/ImportMembroRow/ImportLancamentoRow
+      // mesmo que o navegador de quem importou rode um bundle desatualizado
+      // do parser). Um campo secundário malformado vira aviso, não bloqueia
+      // a importação — mesmo espírito dos avisos de "grupo não encontrado"
+      // logo abaixo.
+      const gruposValidados = validarLote(ImportGrupoRowSchema, body.grupos);
+      const membrosValidados = validarLote(ImportMembroRowSchema, body.membros);
+      const lancamentosValidados = validarLote(ImportLancamentoRowSchema, body.lancamentos);
+      relatorio.avisos.push(
+        ...gruposValidados.issues.map(i => `Grupo (item ${i.linha + 1} do lote): ${i.mensagem}`),
+        ...membrosValidados.issues.map(i => `Membro (item ${i.linha + 1} do lote): ${i.mensagem}`),
+        ...lancamentosValidados.issues.map(i => `Lançamento (item ${i.linha + 1} do lote): ${i.mensagem}`)
+      );
+
       // 1. Grupos
-      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, body.grupos || []);
+      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, gruposValidados.validos);
       relatorio.grupos = mapaGrupos.size;
 
       // 2. Membros (resolvendo grupo_id por fuzzy match simples contra os grupos importados)
-      const membrosComGrupo = (body.membros || []).map((m: any) => {
+      const membrosComGrupo = membrosValidados.validos.map((m: any) => {
         let grupo_id: string | undefined = undefined;
         if (m.grupo_nome) {
           const chave = String(m.grupo_nome).trim().toLowerCase();
@@ -587,7 +609,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         const k = m.nome.trim().toLowerCase();
         if (!porNome.has(k)) porNome.set(k, m.id);
       }
-      const lancamentosResolvidos = (body.lancamentos || []).map((l: any) => {
+      const lancamentosResolvidos = lancamentosValidados.validos.map((l: any) => {
         let membro_id: string | undefined = undefined;
         const refKey = normalizeRefId(l.membro_ref_externo_id);
         if (refKey && porRef.has(refKey)) {
