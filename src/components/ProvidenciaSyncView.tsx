@@ -5,13 +5,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2,
-  Users, ListChecks, RefreshCw, Plus, Edit2, Trash2, X, Save, Search
+  Users, ListChecks, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target
 } from 'lucide-react';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
   ImportWarning, ImportBackendReport
 } from '../utils/Excel/providencia.js';
-import { Grupo, LancamentoCB, MembroObra } from '../types.js';
+import { Grupo, LancamentoCB, MembroObra, SecaoMeta } from '../types.js';
 
 interface ProvidenciaSyncViewProps {
   token: string;
@@ -19,7 +19,7 @@ interface ProvidenciaSyncViewProps {
 }
 
 type Etapa = 'ocioso' | 'lendo' | 'enviando' | 'concluido' | 'erro';
-type SubTab = 'sincronizacao' | 'grupos' | 'lancamentos';
+type SubTab = 'sincronizacao' | 'grupos' | 'lancamentos' | 'metas';
 
 // ============================================================================
 // Componente principal — abas: Sincronização / Grupos / Lançamentos CB
@@ -42,7 +42,8 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
   const subTabs: { id: SubTab; label: string; icon: any }[] = [
     { id: 'sincronizacao', label: 'Sincronização', icon: FileSpreadsheet },
     { id: 'grupos', label: 'Grupos', icon: Users },
-    { id: 'lancamentos', label: 'Lançamentos CB', icon: ListChecks }
+    { id: 'lancamentos', label: 'Lançamentos CB', icon: ListChecks },
+    { id: 'metas', label: 'Metas', icon: Target }
   ];
 
   return (
@@ -73,6 +74,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
       {subTab === 'sincronizacao' && <SincronizacaoTab apiFetch={apiFetch} />}
       {subTab === 'grupos' && <GruposTab apiFetch={apiFetch} />}
       {subTab === 'lancamentos' && <LancamentosTab apiFetch={apiFetch} />}
+      {subTab === 'metas' && <MetasTab apiFetch={apiFetch} />}
     </div>
   );
 }
@@ -148,10 +150,12 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
     setExportando(true);
     setErro(null);
     try {
-      const [resGrupos, resMembros, resLancamentos] = await Promise.all([
+      const anoExport = new Date().getFullYear();
+      const [resGrupos, resMembros, resLancamentos, resMetas] = await Promise.all([
         apiFetch('/api/grupos'),
         apiFetch('/api/membros'),
-        apiFetch('/api/lancamentos-cb')
+        apiFetch('/api/lancamentos-cb'),
+        apiFetch(`/api/metas-providencia?ano=${anoExport}`)
       ]);
       if (!resGrupos.ok || !resMembros.ok || !resLancamentos.ok) {
         throw new Error('Falha ao buscar os dados atuais do servidor para exportação.');
@@ -159,6 +163,9 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       const grupos = await resGrupos.json();
       const membrosRaw = await resMembros.json();
       const lancamentosRaw = await resLancamentos.json();
+      const metasRaw = resMetas.ok ? await resMetas.json() : [];
+      const metas: Record<string, number> = {};
+      for (const m of metasRaw) metas[`${m.secao}-${m.mes}`] = Number(m.valor_previsto) || 0;
 
       const grupoPorId = new Map(grupos.map((g: any) => [g.id, g]));
 
@@ -191,7 +198,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         };
       });
 
-      const blob = exportProvidenciaWorkbook({ grupos, membros, lancamentos });
+      const blob = exportProvidenciaWorkbook({ grupos, membros, lancamentos, ano: anoExport, metas });
       downloadBlob(blob, `Planilha_da_Providencia_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch (e: any) {
       console.error('[ProvidenciaSyncView] erro na exportação:', e);
@@ -741,6 +748,131 @@ function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?: Reques
         </div>
       )}
       <style>{`.input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
+    </div>
+  );
+}
+
+// ============================================================================
+// Aba 4 — Metas (VALOR PREVISTO mensal: CAL-10%, CAL-5%, OBRA-10%)
+// ============================================================================
+
+const MESES_METAS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const SECOES_METAS: { id: SecaoMeta; label: string }[] = [
+  { id: 'CAL_10', label: 'CAL - 10%' },
+  { id: 'CAL_5', label: 'CAL - 5%' },
+  { id: 'OBRA_10', label: 'OBRA - 10%' }
+];
+
+function MetasTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
+  const [ano, setAno] = useState(new Date().getFullYear());
+  const [valores, setValores] = useState<Record<string, string>>({});
+  const [carregando, setCarregando] = useState(false);
+  const [salvandoChave, setSalvandoChave] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  const chave = (secao: SecaoMeta, mes: number) => `${secao}-${mes}`;
+
+  const carregar = useCallback(async () => {
+    setCarregando(true);
+    setErro(null);
+    try {
+      const res = await apiFetch(`/api/metas-providencia?ano=${ano}`);
+      if (!res.ok) throw new Error('Falha ao carregar metas.');
+      const lista = await res.json();
+      const mapa: Record<string, string> = {};
+      for (const m of lista) mapa[chave(m.secao, m.mes)] = String(m.valor_previsto ?? 0);
+      setValores(mapa);
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao carregar metas.');
+    } finally {
+      setCarregando(false);
+    }
+  }, [apiFetch, ano]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const salvarCelula = useCallback(async (secao: SecaoMeta, mes: number, valorTexto: string) => {
+    const k = chave(secao, mes);
+    const valor_previsto = Number(valorTexto.replace(',', '.')) || 0;
+    setSalvandoChave(k);
+    setErro(null);
+    try {
+      const res = await apiFetch('/api/metas-providencia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ano, mes, secao, valor_previsto })
+      });
+      if (!res.ok) throw new Error('Falha ao salvar meta.');
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao salvar meta.');
+    } finally {
+      setSalvandoChave(null);
+    }
+  }, [apiFetch, ano]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-gray-500">
+          Valor previsto (meta) mensal — usado no Resumo para calcular % de realização. Na planilha original esses valores eram digitados manualmente.
+        </p>
+        <div className="flex items-center gap-2">
+          <label className="text-sm text-gray-600">Ano:</label>
+          <input
+            type="number"
+            value={ano}
+            onChange={e => setAno(Number(e.target.value) || new Date().getFullYear())}
+            className="w-24 text-sm px-2 py-1.5 border border-gray-300 rounded-lg"
+          />
+        </div>
+      </div>
+
+      {erro && (
+        <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" /> {erro}
+        </div>
+      )}
+
+      {carregando ? (
+        <div className="flex items-center gap-2 text-sm text-gray-500 py-8 justify-center">
+          <Loader2 className="w-4 h-4 animate-spin" /> Carregando metas...
+        </div>
+      ) : (
+        <div className="overflow-x-auto border border-gray-200 rounded-lg">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-50 text-gray-600 text-xs">
+                <th className="text-left px-3 py-2 sticky left-0 bg-gray-50">Seção</th>
+                {MESES_METAS.map(m => <th key={m} className="text-right px-2 py-2 min-w-[90px]">{m}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {SECOES_METAS.map(sec => (
+                <tr key={sec.id} className="border-t border-gray-100">
+                  <td className="px-3 py-2 font-medium text-gray-700 whitespace-nowrap sticky left-0 bg-white">{sec.label}</td>
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map(mes => {
+                    const k = chave(sec.id, mes);
+                    return (
+                      <td key={mes} className="px-1.5 py-1.5">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          defaultValue={valores[k] ?? ''}
+                          key={`${k}-${valores[k] ?? ''}`}
+                          onBlur={e => salvarCelula(sec.id, mes, e.target.value)}
+                          placeholder="0"
+                          className="w-full text-right text-sm px-2 py-1 border border-gray-200 rounded focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                        />
+                        {salvandoChave === k && <Loader2 className="w-3 h-3 animate-spin text-amber-600 mt-0.5" />}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
