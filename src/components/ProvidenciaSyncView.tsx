@@ -2,12 +2,16 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useCallback, useState } from 'react';
-import { UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2,
+  Users, ListChecks, RefreshCw, Plus, Edit2, Trash2, X, Save, Search
+} from 'lucide-react';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
   ImportWarning, ImportBackendReport
-} from '../utils/excel/providencia.js';
+} from '../utils/Excel/providencia.js';
+import { Grupo, LancamentoCB, MembroObra } from '../types.js';
 
 interface ProvidenciaSyncViewProps {
   token: string;
@@ -15,15 +19,14 @@ interface ProvidenciaSyncViewProps {
 }
 
 type Etapa = 'ocioso' | 'lendo' | 'enviando' | 'concluido' | 'erro';
+type SubTab = 'sincronizacao' | 'grupos' | 'lancamentos';
+
+// ============================================================================
+// Componente principal — abas: Sincronização / Grupos / Lançamentos CB
+// ============================================================================
 
 export default function ProvidenciaSyncView({ token, selectedMissaoId }: ProvidenciaSyncViewProps) {
-  const [etapa, setEtapa] = useState<Etapa>('ocioso');
-  const [etapaLabel, setEtapaLabel] = useState('');
-  const [avisosLeitura, setAvisosLeitura] = useState<ImportWarning[]>([]);
-  const [relatorio, setRelatorio] = useState<ImportBackendReport | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const [arrastando, setArrastando] = useState(false);
-  const [exportando, setExportando] = useState(false);
+  const [subTab, setSubTab] = useState<SubTab>('sincronizacao');
 
   const apiFetch = useCallback((url: string, options: RequestInit = {}) => {
     return fetch(url, {
@@ -35,6 +38,57 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
       }
     });
   }, [token, selectedMissaoId]);
+
+  const subTabs: { id: SubTab; label: string; icon: any }[] = [
+    { id: 'sincronizacao', label: 'Sincronização', icon: FileSpreadsheet },
+    { id: 'grupos', label: 'Grupos', icon: Users },
+    { id: 'lancamentos', label: 'Lançamentos CB', icon: ListChecks }
+  ];
+
+  return (
+    <div className="max-w-5xl mx-auto p-4 md:p-8 space-y-6">
+      <div>
+        <h1 className="text-xl font-bold text-gray-800">Central de Sincronização</h1>
+        <p className="text-sm text-gray-500 mt-1">Importe/exporte a Planilha da Providência (.xlsx) ou gerencie Grupos e Lançamentos CB manualmente.</p>
+      </div>
+
+      <div className="flex gap-1 border-b border-gray-200">
+        {subTabs.map(t => {
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setSubTab(t.id)}
+              className={`flex items-center gap-1.5 text-sm font-medium px-4 py-2.5 border-b-2 transition-colors ${
+                active ? 'border-amber-600 text-amber-700' : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              <Icon className="w-4 h-4" /> {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {subTab === 'sincronizacao' && <SincronizacaoTab apiFetch={apiFetch} />}
+      {subTab === 'grupos' && <GruposTab apiFetch={apiFetch} />}
+      {subTab === 'lancamentos' && <LancamentosTab apiFetch={apiFetch} />}
+    </div>
+  );
+}
+
+// ============================================================================
+// Aba 1 — Sincronização (importar/exportar .xlsx) — comportamento original
+// ============================================================================
+
+function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
+  const [etapa, setEtapa] = useState<Etapa>('ocioso');
+  const [etapaLabel, setEtapaLabel] = useState('');
+  const [avisosLeitura, setAvisosLeitura] = useState<ImportWarning[]>([]);
+  const [relatorio, setRelatorio] = useState<ImportBackendReport | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [arrastando, setArrastando] = useState(false);
+  const [exportando, setExportando] = useState(false);
 
   const processarArquivo = useCallback(async (file: File) => {
     setErro(null);
@@ -118,6 +172,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
         is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
         is_vocacionado: !!m.is_vocacionado, data_saida: m.data_saida,
         situacao: m.situacao || 'ativo', centro_evangelizacao: m.centro_evangelizacao,
+        grupo_difusao: !!m.grupo_difusao,
         formador_pastor_do_grupo: grupoPorId.get(m.grupo_id)?.formador_pastor_nome
       }));
       const membroPorId = new Map(membrosRaw.map((m: any) => [m.id, m]));
@@ -151,12 +206,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
   };
 
   return (
-    <div className="max-w-3xl mx-auto p-4 md:p-8 space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-gray-800">Central de Sincronização</h1>
-        <p className="text-sm text-gray-500 mt-1">Importe ou exporte a Planilha da Providência (.xlsx) diretamente com o banco de dados.</p>
-      </div>
-
+    <div className="space-y-6">
       {/* Área de importação */}
       <div className="bg-white rounded-xl border border-gray-200 p-6">
         <h2 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
@@ -234,5 +284,476 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
         </button>
       </div>
     </div>
+  );
+}
+
+// ============================================================================
+// Aba 2 — Gestão manual de Grupos
+// ============================================================================
+
+const GRUPO_VAZIO = {
+  nome: '', tipo: '', cev_irradiacao: '', formador_pastor_nome: '',
+  data_inicio: '', data_encerramento: '', grupo_difusao: false
+};
+
+function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
+  const [grupos, setGrupos] = useState<Grupo[]>([]);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [busca, setBusca] = useState('');
+
+  const [modalAberto, setModalAberto] = useState(false);
+  const [editando, setEditando] = useState<Grupo | null>(null);
+  const [form, setForm] = useState<typeof GRUPO_VAZIO>(GRUPO_VAZIO);
+  const [salvando, setSalvando] = useState(false);
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
+
+  const carregar = useCallback(async () => {
+    setCarregando(true);
+    setErro(null);
+    try {
+      const res = await apiFetch('/api/grupos');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setGrupos(data);
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao carregar grupos.');
+    } finally {
+      setCarregando(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const abrirNovo = () => { setEditando(null); setForm(GRUPO_VAZIO); setModalAberto(true); };
+  const abrirEdicao = (g: Grupo) => {
+    setEditando(g);
+    setForm({
+      nome: g.nome || '', tipo: g.tipo || '', cev_irradiacao: g.cev_irradiacao || '',
+      formador_pastor_nome: g.formador_pastor_nome || '', data_inicio: g.data_inicio || '',
+      data_encerramento: g.data_encerramento || '', grupo_difusao: !!g.grupo_difusao
+    });
+    setModalAberto(true);
+  };
+
+  const salvar = async () => {
+    if (!form.nome.trim()) { setErro('O nome do grupo é obrigatório.'); return; }
+    setSalvando(true);
+    setErro(null);
+    try {
+      const res = editando
+        ? await apiFetch(`/api/grupos/${editando.id}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form)
+          })
+        : await apiFetch('/api/grupos', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form)
+          });
+      if (!res.ok) throw new Error(`Falha ao salvar (HTTP ${res.status})`);
+      setModalAberto(false);
+      await carregar();
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao salvar grupo.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const excluir = async (g: Grupo) => {
+    if (!confirm(`Excluir o grupo "${g.nome}"? Membros vinculados a ele ficarão sem grupo.`)) return;
+    setExcluindoId(g.id);
+    setErro(null);
+    try {
+      const res = await apiFetch(`/api/grupos/${g.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`Falha ao excluir (HTTP ${res.status})`);
+      await carregar();
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao excluir grupo.');
+    } finally {
+      setExcluindoId(null);
+    }
+  };
+
+  const gruposFiltrados = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    if (!termo) return grupos;
+    return grupos.filter(g =>
+      g.nome?.toLowerCase().includes(termo) ||
+      g.tipo?.toLowerCase().includes(termo) ||
+      g.formador_pastor_nome?.toLowerCase().includes(termo)
+    );
+  }, [grupos, busca]);
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={busca} onChange={e => setBusca(e.target.value)}
+            placeholder="Buscar por nome, tipo ou formador..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+        </div>
+        <div className="flex gap-2">
+          <button onClick={carregar} className="p-2 text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg" title="Atualizar">
+            <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin' : ''}`} />
+          </button>
+          <button onClick={abrirNovo} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium px-3 py-2 rounded-lg">
+            <Plus className="w-4 h-4" /> Novo Grupo
+          </button>
+        </div>
+      </div>
+
+      {erro && (
+        <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+          <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /> <span>{erro}</span>
+        </div>
+      )}
+
+      <div className="overflow-x-auto -mx-2">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-500 border-b border-gray-200">
+              <th className="px-2 py-2 font-medium">Nome</th>
+              <th className="px-2 py-2 font-medium">Tipo</th>
+              <th className="px-2 py-2 font-medium">Formador/Pastor</th>
+              <th className="px-2 py-2 font-medium">G. Difusão</th>
+              <th className="px-2 py-2 font-medium text-right">Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {carregando && grupos.length === 0 && (
+              <tr><td colSpan={5} className="px-2 py-8 text-center text-gray-400"><Loader2 className="w-5 h-5 animate-spin inline" /></td></tr>
+            )}
+            {!carregando && gruposFiltrados.length === 0 && (
+              <tr><td colSpan={5} className="px-2 py-8 text-center text-gray-400">Nenhum grupo encontrado.</td></tr>
+            )}
+            {gruposFiltrados.map(g => (
+              <tr key={g.id} className="border-b border-gray-100 hover:bg-gray-50">
+                <td className="px-2 py-2 font-medium text-gray-800">{g.nome}</td>
+                <td className="px-2 py-2 text-gray-600">{g.tipo || '—'}</td>
+                <td className="px-2 py-2 text-gray-600">{g.formador_pastor_nome || '—'}</td>
+                <td className="px-2 py-2 text-gray-600">{g.grupo_difusao ? 'Sim' : 'Não'}</td>
+                <td className="px-2 py-2">
+                  <div className="flex justify-end gap-1">
+                    <button onClick={() => abrirEdicao(g)} className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded"><Edit2 className="w-4 h-4" /></button>
+                    <button onClick={() => excluir(g)} disabled={excluindoId === g.id} className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded disabled:opacity-50">
+                      {excluindoId === g.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-gray-400">{gruposFiltrados.length} de {grupos.length} grupo(s)</p>
+
+      {modalAberto && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
+          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Grupo' : 'Novo Grupo'}</h3>
+              <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
+            </div>
+
+            <div className="space-y-3">
+              <Campo label="Nome *">
+                <input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} className="input" />
+              </Campo>
+              <Campo label="Tipo (ex.: Célula, G.O)">
+                <input value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className="input" />
+              </Campo>
+              <Campo label="CEV / Irradiação">
+                <input value={form.cev_irradiacao} onChange={e => setForm({ ...form, cev_irradiacao: e.target.value })} className="input" />
+              </Campo>
+              <Campo label="Formador/Pastor do grupo">
+                <input value={form.formador_pastor_nome} onChange={e => setForm({ ...form, formador_pastor_nome: e.target.value })} className="input" />
+              </Campo>
+              <div className="grid grid-cols-2 gap-3">
+                <Campo label="Data de início">
+                  <input type="date" value={form.data_inicio} onChange={e => setForm({ ...form, data_inicio: e.target.value })} className="input" />
+                </Campo>
+                <Campo label="Data de encerramento">
+                  <input type="date" value={form.data_encerramento} onChange={e => setForm({ ...form, data_encerramento: e.target.value })} className="input" />
+                </Campo>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={form.grupo_difusao} onChange={e => setForm({ ...form, grupo_difusao: e.target.checked })} />
+                Grupo de Difusão
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
+              <button onClick={salvar} disabled={salvando} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
+                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <style>{`.input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
+    </div>
+  );
+}
+
+// ============================================================================
+// Aba 3 — Gestão manual de Lançamentos CB
+// ============================================================================
+
+const LANCAMENTO_VAZIO = {
+  membro_id: '', membro_nome_bruto: '', data_recebimento: '', disponivel: '',
+  valor_10: '', valor_5: '', observacao: '', mensagem_enviada: false, data_ultimo_envio: ''
+};
+
+function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
+  const [lancamentos, setLancamentos] = useState<LancamentoCB[]>([]);
+  const [membros, setMembros] = useState<MembroObra[]>([]);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [busca, setBusca] = useState('');
+  const [limite, setLimite] = useState(50);
+
+  const [modalAberto, setModalAberto] = useState(false);
+  const [editando, setEditando] = useState<LancamentoCB | null>(null);
+  const [form, setForm] = useState<typeof LANCAMENTO_VAZIO>(LANCAMENTO_VAZIO);
+  const [salvando, setSalvando] = useState(false);
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
+
+  const carregar = useCallback(async () => {
+    setCarregando(true);
+    setErro(null);
+    try {
+      const [resL, resM] = await Promise.all([apiFetch('/api/lancamentos-cb'), apiFetch('/api/membros')]);
+      if (!resL.ok) throw new Error(`HTTP ${resL.status}`);
+      if (!resM.ok) throw new Error(`HTTP ${resM.status}`);
+      const dataL = await resL.json();
+      const dataM = await resM.json();
+      setLancamentos(dataL);
+      setMembros(dataM);
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao carregar lançamentos.');
+    } finally {
+      setCarregando(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const membroPorId = useMemo(() => new Map(membros.map(m => [m.id, m])), [membros]);
+  const membrosOrdenados = useMemo(() => [...membros].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')), [membros]);
+
+  const abrirNovo = () => { setEditando(null); setForm(LANCAMENTO_VAZIO); setModalAberto(true); };
+  const abrirEdicao = (l: LancamentoCB) => {
+    setEditando(l);
+    setForm({
+      membro_id: l.membro_id || '', membro_nome_bruto: l.membro_nome_bruto || '',
+      data_recebimento: l.data_recebimento || '', disponivel: l.disponivel || '',
+      valor_10: l.valor_10 != null ? String(l.valor_10) : '', valor_5: l.valor_5 != null ? String(l.valor_5) : '',
+      observacao: l.observacao || '', mensagem_enviada: !!l.mensagem_enviada,
+      data_ultimo_envio: l.data_ultimo_envio || ''
+    });
+    setModalAberto(true);
+  };
+
+  const salvar = async () => {
+    if (!form.membro_id && !form.membro_nome_bruto.trim()) {
+      setErro('Selecione um membro cadastrado ou informe o nome (quando o membro ainda não está no banco).');
+      return;
+    }
+    setSalvando(true);
+    setErro(null);
+    try {
+      const payload = {
+        ...form,
+        membro_id: form.membro_id || undefined,
+        membro_nome_bruto: form.membro_id ? undefined : form.membro_nome_bruto,
+        valor_10: form.valor_10 ? Number(form.valor_10) : 0,
+        valor_5: form.valor_5 ? Number(form.valor_5) : 0
+      };
+      const res = editando
+        ? await apiFetch(`/api/lancamentos-cb/${editando.id}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          })
+        : await apiFetch('/api/lancamentos-cb', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          });
+      if (!res.ok) throw new Error(`Falha ao salvar (HTTP ${res.status})`);
+      setModalAberto(false);
+      await carregar();
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao salvar lançamento.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const excluir = async (l: LancamentoCB) => {
+    const nome = l.membro_id ? membroPorId.get(l.membro_id)?.nome : l.membro_nome_bruto;
+    if (!confirm(`Excluir o lançamento de "${nome || 'membro desconhecido'}" (${l.data_recebimento || 'sem data'})?`)) return;
+    setExcluindoId(l.id);
+    setErro(null);
+    try {
+      const res = await apiFetch(`/api/lancamentos-cb/${l.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`Falha ao excluir (HTTP ${res.status})`);
+      await carregar();
+    } catch (e: any) {
+      setErro(e?.message || 'Erro ao excluir lançamento.');
+    } finally {
+      setExcluindoId(null);
+    }
+  };
+
+  const lancamentosFiltrados = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    const enriquecidos = lancamentos.map(l => ({
+      ...l,
+      _nome: (l.membro_id ? membroPorId.get(l.membro_id)?.nome : l.membro_nome_bruto) || ''
+    }));
+    const filtrados = termo ? enriquecidos.filter(l => l._nome.toLowerCase().includes(termo)) : enriquecidos;
+    return filtrados.sort((a, b) => (b.data_recebimento || '').localeCompare(a.data_recebimento || ''));
+  }, [lancamentos, membroPorId, busca]);
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={busca} onChange={e => { setBusca(e.target.value); setLimite(50); }}
+            placeholder="Buscar por nome do membro..."
+            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+        </div>
+        <div className="flex gap-2">
+          <button onClick={carregar} className="p-2 text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg" title="Atualizar">
+            <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin' : ''}`} />
+          </button>
+          <button onClick={abrirNovo} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium px-3 py-2 rounded-lg">
+            <Plus className="w-4 h-4" /> Novo Lançamento
+          </button>
+        </div>
+      </div>
+
+      {erro && (
+        <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+          <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /> <span>{erro}</span>
+        </div>
+      )}
+
+      <div className="overflow-x-auto -mx-2">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-500 border-b border-gray-200">
+              <th className="px-2 py-2 font-medium">Membro</th>
+              <th className="px-2 py-2 font-medium">Data</th>
+              <th className="px-2 py-2 font-medium text-right">10%</th>
+              <th className="px-2 py-2 font-medium text-right">5%</th>
+              <th className="px-2 py-2 font-medium">Msg. enviada</th>
+              <th className="px-2 py-2 font-medium text-right">Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {carregando && lancamentos.length === 0 && (
+              <tr><td colSpan={6} className="px-2 py-8 text-center text-gray-400"><Loader2 className="w-5 h-5 animate-spin inline" /></td></tr>
+            )}
+            {!carregando && lancamentosFiltrados.length === 0 && (
+              <tr><td colSpan={6} className="px-2 py-8 text-center text-gray-400">Nenhum lançamento encontrado.</td></tr>
+            )}
+            {lancamentosFiltrados.slice(0, limite).map(l => (
+              <tr key={l.id} className="border-b border-gray-100 hover:bg-gray-50">
+                <td className="px-2 py-2 font-medium text-gray-800">{(l as any)._nome || '—'}</td>
+                <td className="px-2 py-2 text-gray-600">{l.data_recebimento || '—'}</td>
+                <td className="px-2 py-2 text-right text-gray-600">{Number(l.valor_10 || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                <td className="px-2 py-2 text-right text-gray-600">{Number(l.valor_5 || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                <td className="px-2 py-2 text-gray-600">{l.mensagem_enviada ? 'Sim' : 'Não'}</td>
+                <td className="px-2 py-2">
+                  <div className="flex justify-end gap-1">
+                    <button onClick={() => abrirEdicao(l)} className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded"><Edit2 className="w-4 h-4" /></button>
+                    <button onClick={() => excluir(l)} disabled={excluindoId === l.id} className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded disabled:opacity-50">
+                      {excluindoId === l.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-gray-400">Mostrando {Math.min(limite, lancamentosFiltrados.length)} de {lancamentosFiltrados.length} lançamento(s){busca ? '' : ` (total: ${lancamentos.length})`}</p>
+        {limite < lancamentosFiltrados.length && (
+          <button onClick={() => setLimite(l => l + 50)} className="text-xs text-amber-700 hover:underline">Mostrar mais</button>
+        )}
+      </div>
+
+      {modalAberto && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
+          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Lançamento' : 'Novo Lançamento'}</h3>
+              <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
+            </div>
+
+            <div className="space-y-3">
+              <Campo label="Membro cadastrado">
+                <select value={form.membro_id} onChange={e => setForm({ ...form, membro_id: e.target.value })} className="input">
+                  <option value="">— Selecionar do cadastro —</option>
+                  {membrosOrdenados.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
+                </select>
+              </Campo>
+              {!form.membro_id && (
+                <Campo label="Ou nome (se membro não está cadastrado)">
+                  <input value={form.membro_nome_bruto} onChange={e => setForm({ ...form, membro_nome_bruto: e.target.value })} className="input" />
+                </Campo>
+              )}
+              <Campo label="Data de recebimento">
+                <input type="date" value={form.data_recebimento} onChange={e => setForm({ ...form, data_recebimento: e.target.value })} className="input" />
+              </Campo>
+              <div className="grid grid-cols-2 gap-3">
+                <Campo label="Valor 10%">
+                  <input type="number" step="0.01" value={form.valor_10} onChange={e => setForm({ ...form, valor_10: e.target.value })} className="input" />
+                </Campo>
+                <Campo label="Valor 5%">
+                  <input type="number" step="0.01" value={form.valor_5} onChange={e => setForm({ ...form, valor_5: e.target.value })} className="input" />
+                </Campo>
+              </div>
+              <Campo label="Disponível">
+                <input value={form.disponivel} onChange={e => setForm({ ...form, disponivel: e.target.value })} className="input" />
+              </Campo>
+              <Campo label="Observação">
+                <textarea value={form.observacao} onChange={e => setForm({ ...form, observacao: e.target.value })} className="input" rows={2} />
+              </Campo>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={form.mensagem_enviada} onChange={e => setForm({ ...form, mensagem_enviada: e.target.checked })} />
+                Mensagem já enviada
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
+              <button onClick={salvar} disabled={salvando} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
+                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <style>{`.input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
+    </div>
+  );
+}
+
+// ============================================================================
+// Helper de layout de formulário
+// ============================================================================
+
+function Campo({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="block text-xs font-medium text-gray-600 mb-1">{label}</span>
+      {children}
+    </label>
   );
 }
