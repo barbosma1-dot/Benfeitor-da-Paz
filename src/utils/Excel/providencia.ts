@@ -15,6 +15,9 @@
  * lançamentos).
  */
 import * as XLSX from 'xlsx';
+import {
+  ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema
+} from '../../schemas/providencia';
 
 // ============================================================================
 // Tipos
@@ -165,6 +168,12 @@ function parseDateCell(value: any): string | undefined {
   return undefined;
 }
 
+/** Condensa os issues de um erro Zod numa frase curta, pra caber num aviso
+ * de importação (a lista completa fica só no console, via `check.error`). */
+function resumirIssuesZod(error: import('zod').ZodError): string {
+  return error.issues.map(i => `${i.path.join('.') || 'valor'} — ${i.message}`).join('; ');
+}
+
 function parseSimNao(value: any): boolean {
   return normalizeHeader(value) === 'SIM';
 }
@@ -195,15 +204,38 @@ function sheetToRows(workbook: XLSX.WorkBook, sheetName: string): any[][] {
 // Importação
 // ============================================================================
 
-export async function parseProvidenciaWorkbook(file: File | ArrayBuffer): Promise<ImportParseResult> {
+/** Cede o loop de eventos por um instante, para o navegador conseguir
+ * repintar a tela entre uma etapa e outra do parsing (ver `onProgress`). */
+function tick(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+export async function parseProvidenciaWorkbook(
+  file: File | ArrayBuffer,
+  /** Chamado antes de cada etapa da leitura, com um rótulo pronto para
+   * exibir na UI (ex.: "Lendo Cadastro de Grupos..."). Opcional — quem não
+   * precisar de progresso granular pode ignorar este parâmetro. */
+  onProgress?: (etapa: string) => void
+): Promise<ImportParseResult> {
+  onProgress?.('Abrindo arquivo...');
   const buffer = file instanceof File ? await file.arrayBuffer() : file;
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
 
   const avisos: ImportWarning[] = [];
 
+  onProgress?.('Lendo Cadastro de Grupos...');
+  await tick();
   const grupos = parseGrupos(workbook, avisos);
+
+  onProgress?.('Lendo Cadastro de Membros...');
+  await tick();
   const membros = parseMembros(workbook, avisos);
+
+  onProgress?.('Lendo Lançamento CB...');
+  await tick();
   const lancamentos = parseLancamentos(workbook, avisos);
+
+  onProgress?.(`Leitura concluída: ${grupos.length} grupos, ${membros.length} membros, ${lancamentos.length} lançamentos.`);
 
   return { payload: { grupos, membros, lancamentos }, avisos };
 }
@@ -229,7 +261,7 @@ function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGr
     const nome = col(row, colMap, 'NOME DO GRUPO/CÉLULA');
     if (!nome || !String(nome).trim()) continue;
 
-    resultado.push({
+    const item: ImportGrupoRow = {
       nome: String(nome).trim(),
       tipo: col(row, colMap, 'TIPO DA CÉLULA/ GRUPO', 'TIPO DA CÉLULA/GRUPO') || undefined,
       cev_irradiacao: col(row, colMap, 'CEV/ IRRADIAÇÃO', 'CEV/IRRADIAÇÃO') || undefined,
@@ -237,7 +269,12 @@ function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGr
       data_inicio: parseDateCell(col(row, colMap, 'DATA DE INÍCIO')),
       data_encerramento: parseDateCell(col(row, colMap, 'DATA DE ENCERRAMENTO')),
       grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
-    });
+    };
+    const check = ImportGrupoRowSchema.safeParse(item);
+    if (!check.success) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
+    }
+    resultado.push(item);
   }
   return resultado;
 }
@@ -266,7 +303,7 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
     const idBruto = col(row, colMap, 'ID');
     const situacaoTexto = normalizeHeader(col(row, colMap, 'SITUAÇÃO'));
 
-    resultado.push({
+    const item: ImportMembroRow = {
       ref_externo_id: idBruto !== undefined && idBruto !== null && idBruto !== '' ? String(idBruto).trim() : undefined,
       nome: String(nome).trim(),
       cv: col(row, colMap, 'CV') || undefined,
@@ -286,7 +323,12 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
       data_saida: parseDateCell(col(row, colMap, 'DATA DE SAÍDA')),
       situacao: situacaoTexto === 'INATIVO' ? 'inativo' : 'ativo',
       centro_evangelizacao: col(row, colMap, 'CENTRO DE EVANGELIZAÇÃO') || undefined
-    });
+    };
+    const check = ImportMembroRowSchema.safeParse(item);
+    if (!check.success) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
+    }
+    resultado.push(item);
   }
   return resultado;
 }
@@ -320,7 +362,7 @@ function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Lançamento de "${nome || ref}" com VALOR 10% e VALOR 5% zerados — verifique se a linha está correta.` });
     }
 
-    resultado.push({
+    const item: ImportLancamentoRow = {
       membro_ref_externo_id: ref,
       membro_nome_bruto: nome,
       data_recebimento: parseDateCell(col(row, colMap, 'DATA DE RECEBIMENTO')),
@@ -333,7 +375,12 @@ function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       // reais de envio de WhatsApp que existem, então importamos.
       mensagem_enviada: parseSimNao(col(row, colMap, 'MENSAGEM ENVIADA')),
       data_ultimo_envio: parseDateCell(col(row, colMap, 'DATA DO ÚLTIMO ENVIO DA MENSAGEM'))
-    });
+    };
+    const check = ImportLancamentoRowSchema.safeParse(item);
+    if (!check.success) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
+    }
+    resultado.push(item);
   }
   return resultado;
 }
