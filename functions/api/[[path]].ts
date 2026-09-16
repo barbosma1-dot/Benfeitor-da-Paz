@@ -453,6 +453,153 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
+    // GRUPOS CRUD (Planilha da Providência)
+    if (entity === 'grupos') {
+      if (!id && method === 'GET') {
+        const list = await db.getGrupos(missaoFilter);
+        return new Response(JSON.stringify(list), { headers });
+      }
+
+      if (!id && method === 'POST') {
+        const body: any = await context.request.json();
+        const newG = await db.createGrupo(targetMissaoId, {
+          nome: body.nome,
+          tipo: body.tipo,
+          cev_irradiacao: body.cev_irradiacao,
+          formador_pastor_nome: body.formador_pastor_nome,
+          data_inicio: body.data_inicio,
+          data_encerramento: body.data_encerramento,
+          grupo_difusao: body.grupo_difusao ?? false
+        });
+        return new Response(JSON.stringify(newG), { status: 201, headers });
+      }
+
+      if (id && method === 'PUT') {
+        const body: any = await context.request.json();
+        const updated = await db.updateGrupo(id, body);
+        return new Response(JSON.stringify(updated), { headers });
+      }
+
+      if (id && method === 'DELETE') {
+        await db.deleteGrupo(id);
+        return new Response(JSON.stringify({ success: true }), { headers });
+      }
+    }
+
+    // MEMBROS CRUD (campos completos da Planilha da Providência)
+    // Rotas próprias para não colidir com o fluxo /membros existente de sincronização WOPSH.
+    if (entity === 'membros-providencia') {
+      if (!id && method === 'POST') {
+        const body: any = await context.request.json();
+        const newM = await db.createMembroProvidencia(targetMissaoId, body);
+        return new Response(JSON.stringify(newM), { status: 201, headers });
+      }
+
+      if (id && method === 'PUT') {
+        const body: any = await context.request.json();
+        const updated = await db.updateMembroProvidencia(id, body);
+        return new Response(JSON.stringify(updated), { headers });
+      }
+
+      if (id && method === 'DELETE') {
+        await db.deleteMembro(id);
+        return new Response(JSON.stringify({ success: true }), { headers });
+      }
+    }
+
+    // LANÇAMENTOS CB CRUD (Planilha da Providência)
+    if (entity === 'lancamentos-cb') {
+      if (!id && method === 'GET') {
+        const list = await db.getLancamentosCB(missaoFilter);
+        return new Response(JSON.stringify(list), { headers });
+      }
+
+      if (!id && method === 'POST') {
+        const body: any = await context.request.json();
+        const newL = await db.createLancamentoCB(targetMissaoId, {
+          membro_id: body.membro_id,
+          membro_nome_bruto: body.membro_nome_bruto,
+          data_recebimento: body.data_recebimento,
+          disponivel: body.disponivel,
+          valor_10: body.valor_10 ? Number(body.valor_10) : 0,
+          valor_5: body.valor_5 ? Number(body.valor_5) : 0,
+          observacao: body.observacao,
+          mensagem_enviada: body.mensagem_enviada ?? false,
+          data_ultimo_envio: body.data_ultimo_envio
+        });
+        return new Response(JSON.stringify(newL), { status: 201, headers });
+      }
+
+      if (id && method === 'PUT') {
+        const body: any = await context.request.json();
+        const updated = await db.updateLancamentoCB(id, body);
+        return new Response(JSON.stringify(updated), { headers });
+      }
+
+      if (id && method === 'DELETE') {
+        await db.deleteLancamentoCB(id);
+        return new Response(JSON.stringify({ success: true }), { headers });
+      }
+    }
+
+    // IMPORTAÇÃO EM LOTE — Planilha da Providência
+    // Recebe { grupos: [...], membros: [...], lancamentos: [...] } já parseados
+    // no navegador (src/utils/excel/providencia.ts) e grava em ordem: grupos -> membros -> lançamentos.
+    if (entity === 'importar-providencia' && method === 'POST') {
+      const body: any = await context.request.json();
+      const relatorio: any = { grupos: 0, membros: 0, lancamentos: 0, avisos: [] as string[] };
+
+      // 1. Grupos
+      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, body.grupos || []);
+      relatorio.grupos = mapaGrupos.size;
+
+      // 2. Membros (resolvendo grupo_id por fuzzy match simples contra os grupos importados)
+      const membrosComGrupo = (body.membros || []).map((m: any) => {
+        let grupo_id: string | undefined = undefined;
+        if (m.grupo_nome) {
+          const chave = String(m.grupo_nome).trim().toLowerCase();
+          grupo_id = mapaGrupos.get(chave);
+          if (!grupo_id) {
+            // fuzzy: procura o grupo cujo nome contém ou é contido pela chave
+            for (const [nomeGrupo, gid] of mapaGrupos.entries()) {
+              if (nomeGrupo.includes(chave) || chave.includes(nomeGrupo)) { grupo_id = gid; break; }
+            }
+          }
+          if (!grupo_id) relatorio.avisos.push(`Membro "${m.nome}": grupo "${m.grupo_nome}" não encontrado.`);
+        }
+        const { grupo_nome, ...resto } = m;
+        return { ...resto, grupo_id };
+      });
+      const membrosResultado = await db.upsertMembrosBatch(targetMissaoId, membrosComGrupo);
+      relatorio.membros = membrosResultado.length;
+
+      // 3. Lançamentos CB (resolvendo membro_id por ref_externo_id/nome; fallback membro_nome_bruto)
+      const porRef = new Map(membrosResultado.filter(m => m.refExternoId).map(m => [String(m.refExternoId).trim(), m.id]));
+      const porNome = new Map(membrosResultado.map(m => [m.nome.trim().toLowerCase(), m.id]));
+      const lancamentosResolvidos = (body.lancamentos || []).map((l: any) => {
+        let membro_id: string | undefined = undefined;
+        if (l.membro_ref_externo_id && porRef.has(String(l.membro_ref_externo_id).trim())) {
+          membro_id = porRef.get(String(l.membro_ref_externo_id).trim());
+        } else if (l.membro_nome_bruto && porNome.has(String(l.membro_nome_bruto).trim().toLowerCase())) {
+          membro_id = porNome.get(String(l.membro_nome_bruto).trim().toLowerCase());
+        }
+        if (!membro_id) relatorio.avisos.push(`Lançamento "${l.membro_nome_bruto || l.membro_ref_externo_id || '(sem identificação)'}": membro não encontrado, gravado como texto bruto.`);
+        return {
+          membro_id,
+          membro_nome_bruto: membro_id ? undefined : (l.membro_nome_bruto || l.membro_ref_externo_id),
+          data_recebimento: l.data_recebimento,
+          disponivel: l.disponivel,
+          valor_10: Number(l.valor_10 || 0),
+          valor_5: Number(l.valor_5 || 0),
+          observacao: l.observacao,
+          mensagem_enviada: false
+        };
+      });
+      relatorio.lancamentos = await db.insertLancamentosBatch(targetMissaoId, lancamentosResolvidos);
+
+      return new Response(JSON.stringify(relatorio), { status: 201, headers });
+    }
+
     // TIPOS DE BENFEITORIA (Catálogo Global)
     if (entity === 'tipos' && method === 'GET') {
       const list = await db.getTipos();
