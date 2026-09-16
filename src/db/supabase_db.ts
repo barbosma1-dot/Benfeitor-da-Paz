@@ -34,6 +34,18 @@ export function toUuid(id: string): string {
   return `${fullHex.slice(0, 8)}-${fullHex.slice(8, 12)}-${fullHex.slice(12, 16)}-${fullHex.slice(16, 20)}-${fullHex.slice(20)}`;
 }
 
+// Normaliza um ref_externo_id para comparação: "03" e "3" devem casar com o
+// mesmo membro. A Planilha da Providência grava o ID com zero à esquerda em
+// "Lançamento CB" (ex. "03 - Fulano") mas sem padding em "Cadastro de
+// Membros" — sem essa normalização, o match por ID falha silenciosamente e
+// o lançamento cai no fallback (mais frágil) por nome.
+export function normalizeRefId(id: string | null | undefined): string | null {
+  if (id === null || id === undefined) return null;
+  const trimmed = String(id).trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? String(parseInt(trimmed, 10)) : trimmed.toLowerCase();
+}
+
 // ID da missão padrão usada na semeadura de dados exemplo (Fortaleza)
 const SEED_MISSAO_ID = '7f7f7f7f-7f7f-7f7f-7f7f-7f7f7f7f7f7f';
 
@@ -787,8 +799,13 @@ export class SupabaseDB {
     const porRef = new Map<string, any>();
     const porNome = new Map<string, any>();
     (existentes || []).forEach((row: any) => {
-      if (row.ref_externo_id) porRef.set(String(row.ref_externo_id).trim(), row);
-      porNome.set(row.nome.trim().toLowerCase(), row);
+      const refKey = normalizeRefId(row.ref_externo_id);
+      if (refKey) porRef.set(refKey, row);
+      // Nome não é chave única (há homônimos reais no cadastro) — mantém o
+      // primeiro cadastrado em caso de colisão, em vez de sobrescrever
+      // silenciosamente com o último.
+      const nomeKey = row.nome.trim().toLowerCase();
+      if (!porNome.has(nomeKey)) porNome.set(nomeKey, row);
     });
 
     const resultado: { nome: string; id: string; refExternoId?: string }[] = [];
@@ -796,7 +813,7 @@ export class SupabaseDB {
 
     for (const m of membros) {
       if (!m.nome || !m.nome.trim()) continue;
-      const refKey = m.ref_externo_id ? String(m.ref_externo_id).trim() : null;
+      const refKey = normalizeRefId(m.ref_externo_id);
       const nomeKey = m.nome.trim().toLowerCase();
       const existente = (refKey && porRef.get(refKey)) || porNome.get(nomeKey);
 
