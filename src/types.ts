@@ -61,6 +61,8 @@ export interface MensagemPadrao {
   ativo: boolean;
 }
 
+export type SituacaoMembro = 'ativo' | 'inativo';
+
 export interface MembroObra {
   id: string;
   nome: string;
@@ -68,6 +70,52 @@ export interface MembroObra {
   telefone?: string;
   email?: string;
   data_sincronizacao: string; // ISO DateTime
+
+  // Campos da Planilha da Providência
+  cv?: string;
+  data_nascimento?: string; // YYYY-MM-DD
+  data_entrada?: string; // YYYY-MM-DD
+  data_saida?: string; // YYYY-MM-DD
+  grupo_id?: string; // FK -> grupos.id
+  tipo_membro?: string;
+  centro_evangelizacao?: string;
+  situacao: SituacaoMembro;
+
+  is_formador_comunitario: boolean;
+  is_formador_assistente: boolean;
+  is_formador_pessoal: boolean;
+  is_pastor_grupo: boolean;
+  is_nucleo_grupo: boolean;
+  is_acompanhador_vocacional: boolean;
+  is_vocacionado: boolean;
+}
+
+export interface Grupo {
+  id: string;
+  missao_id: string;
+  nome: string;
+  tipo?: string;
+  cev_irradiacao?: string;
+  formador_pastor_nome?: string;
+  data_inicio?: string; // YYYY-MM-DD
+  data_encerramento?: string; // YYYY-MM-DD
+  grupo_difusao: boolean;
+  criado_em?: string; // ISO DateTime
+}
+
+export interface LancamentoCB {
+  id: string;
+  missao_id: string;
+  membro_id?: string; // FK -> membros_obra.id, opcional (fallback abaixo)
+  membro_nome_bruto?: string; // preenchido quando o membro não é localizado no banco
+  data_recebimento?: string; // YYYY-MM-DD
+  disponivel?: string;
+  valor_10: number;
+  valor_5: number;
+  observacao?: string;
+  mensagem_enviada: boolean;
+  data_ultimo_envio?: string; // ISO DateTime
+  created_at?: string; // ISO DateTime
 }
 
 export interface NotificacaoPendente {
