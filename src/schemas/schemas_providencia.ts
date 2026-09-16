@@ -66,7 +66,8 @@ export const MembroObraDBSchema = z.object({
   is_pastor_grupo: z.boolean(),
   is_nucleo_grupo: z.boolean(),
   is_acompanhador_vocacional: z.boolean(),
-  is_vocacionado: z.boolean()
+  is_vocacionado: z.boolean(),
+  grupo_difusao: z.boolean().optional()
 });
 export type MembroObraDB = z.infer<typeof MembroObraDBSchema>;
 
@@ -120,7 +121,8 @@ export const ImportMembroRowSchema = z.object({
   is_vocacionado: z.boolean(),
   data_saida: dataISOouVazio,
   situacao: SituacaoMembroSchema,
-  centro_evangelizacao: z.string().optional()
+  centro_evangelizacao: z.string().optional(),
+  grupo_difusao: z.boolean().optional()
 });
 export type ImportMembroRowParsed = z.infer<typeof ImportMembroRowSchema>;
 
