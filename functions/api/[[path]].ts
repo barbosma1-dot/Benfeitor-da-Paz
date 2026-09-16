@@ -1,5 +1,5 @@
 import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
-import { ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema, validarLote } from '../../src/schemas/providencia';
+import { ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema, validarLote } from '../../src/schemas/schemas_providencia';
 import { GoogleGenAI } from '@google/genai';
 
 interface Env {
