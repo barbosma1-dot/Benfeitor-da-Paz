@@ -279,7 +279,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
           <Download className="w-4 h-4" /> Exportar Planilha da Providência
         </h2>
         <p className="text-xs text-gray-500 mb-4">
-          Gera um novo .xlsx com os dados atuais do banco, no formato de 3 abas da Providência. A aba "Resumo" exportada traz apenas os valores realizados por mês — os campos de valor previsto/% de realização da planilha original ainda não são recalculados aqui.
+          Gera um novo .xlsx com os dados atuais do banco, no formato de 3 abas da Providência. A aba "Resumo" exportada inclui valor previsto/% de realização (CAL e OBRA, a partir das metas cadastradas em "Metas") e a seção "Comunidade de Vida". A seção "Benfeitor da Paz" ainda não está incluída, pois depende dos dados de benfeitores/benfeitorias.
         </p>
         <button
           onClick={exportar}
