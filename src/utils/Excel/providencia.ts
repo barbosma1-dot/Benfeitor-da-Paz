@@ -381,10 +381,186 @@ function mesAniversario(dataNascimento?: string): number | '' {
   return isNaN(d.getTime()) ? '' : d.getMonth() + 1;
 }
 
+// ============================================================================
+// Motor do "Resumo" — recalcula do zero via join membro_id x lançamento,
+// em vez de replicar as fórmulas da planilha original.
+//
+// A aba "Resumo" da Planilha da Providência real tem bugs de origem que
+// tornam seus valores não confiáveis como referência:
+//  1) as fórmulas de CAL/OBRA dependem da coluna I de "Lançamento CB", que
+//     está com referência quebrada (#REF!, vazia em todas as linhas);
+//  2) todas as fórmulas de soma apontam para um intervalo fixo de 227 linhas
+//     ($6:$232), enquanto a aba real tem milhares de lançamentos;
+//  3) as fórmulas de QTD de Formador/Pastor/Vocacionado comparam um número
+//     de mês (1-12) com uma data via "<=", condição sempre verdadeira.
+// Por isso este motor recalcula a partir do banco (todos os lançamentos,
+// join correto por membro), em vez de tentar reproduzir esse comportamento.
+//
+// Ficam de fora do escopo (domínios de dado ainda não mapeados):
+//  - "BENFEITOR DA PAZ" (vem do Cadastro de Benfeitores, fora de
+//    grupos/membros/lançamentos-CB);
+//  - "COMUNIDADE DE VIDA" (tabela de contagem por papel, não é 10%/5%);
+//  - VALOR PREVISTO / % DE REALIZAÇÃO de CAL e OBRA (dependem de uma tabela
+//    de valor-por-CV que não existe no banco ainda).
+// ============================================================================
+
+const MESES_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+];
+
+/** Mesma normalização usada no backend (src/db/supabase_db.ts::normalizeRefId)
+ * para casar "03" (Lançamento CB) com "3" (Cadastro de Membros). Duplicada
+ * aqui de propósito — este módulo roda no navegador e é pensado para ficar
+ * isolado (ver nota de arquitetura no topo do arquivo). */
+function normalizeRefIdLocal(id: string | null | undefined): string | null {
+  if (id === null || id === undefined) return null;
+  const trimmed = String(id).trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? String(parseInt(trimmed, 10)) : trimmed.toLowerCase();
+}
+
+function membroAtivoNoMes(m: ExportMembro, fimDoMes: Date): boolean {
+  if (!m.data_entrada) return false;
+  const entrada = new Date(m.data_entrada + 'T00:00:00');
+  if (isNaN(entrada.getTime()) || entrada > fimDoMes) return false;
+  if (m.data_saida) {
+    const saida = new Date(m.data_saida + 'T00:00:00');
+    if (!isNaN(saida.getTime()) && saida <= fimDoMes) return false;
+  }
+  return true;
+}
+
+export interface ResumoSectionRow {
+  mes: number; // 1-12
+  qtd: number;
+  qtdPartilhas: number;
+  percPartilha: number;
+  valorRealizado: number;
+}
+export interface ResumoSection {
+  titulo: string;
+  qtdLabel: string;
+  rows: ResumoSectionRow[];
+}
+
+type CampoValor = 'valor_10' | 'valor_5';
+interface DefinicaoSecao {
+  titulo: string;
+  qtdLabel: string;
+  criterio: (m: ExportMembro) => boolean;
+  campo: CampoValor;
+}
+
+const SECOES_RESUMO: DefinicaoSecao[] = [
+  { titulo: 'CAL - 10%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_10' },
+  { titulo: 'CAL - 5%', qtdLabel: 'QTD CAL', criterio: m => m.tipo_membro === 'Aliança', campo: 'valor_5' },
+  { titulo: 'OBRA - 10%', qtdLabel: 'QTD OBRA', criterio: m => m.tipo_membro === 'Obra', campo: 'valor_10' },
+  { titulo: 'FORMADOR COMUNITÁRIO E FORMADOR ASSISTENTE - 10%', qtdLabel: 'QTD FC + FA', criterio: m => m.is_formador_comunitario || m.is_formador_assistente, campo: 'valor_10' },
+  { titulo: 'FORMADOR COMUNITÁRIO E FORMADOR ASSISTENTE - 5%', qtdLabel: 'QTD FC + FA', criterio: m => m.is_formador_comunitario || m.is_formador_assistente, campo: 'valor_5' },
+  { titulo: 'PASTOR E NÚCLEO DE GRUPO - 10%', qtdLabel: 'PASTOR E NÚCLEO', criterio: m => m.is_pastor_grupo || m.is_nucleo_grupo, campo: 'valor_10' },
+  { titulo: 'PASTOR E NÚCLEO DE GRUPO - 5%', qtdLabel: 'PASTOR E NÚCLEO', criterio: m => m.is_pastor_grupo || m.is_nucleo_grupo, campo: 'valor_5' },
+  { titulo: 'ACOMPANHADOR VOCACIONAL - 10%', qtdLabel: 'ACOMPANHADOR VOCACIONAL', criterio: m => m.is_acompanhador_vocacional, campo: 'valor_10' },
+  { titulo: 'ACOMPANHADOR VOCACIONAL - 5%', qtdLabel: 'ACOMPANHADOR VOCACIONAL', criterio: m => m.is_acompanhador_vocacional, campo: 'valor_5' },
+  { titulo: 'VOCACIONADO - 10%', qtdLabel: 'VOCACIONADOS', criterio: m => m.is_vocacionado, campo: 'valor_10' },
+  { titulo: 'VOCACIONADO - 5%', qtdLabel: 'VOCACIONADOS', criterio: m => m.is_vocacionado, campo: 'valor_5' },
+  { titulo: 'FORMADOR PESSOAL - 10%', qtdLabel: 'FORMADOR PESSOAL', criterio: m => m.is_formador_pessoal, campo: 'valor_10' },
+  { titulo: 'FORMADOR PESSOAL - 5%', qtdLabel: 'FORMADOR PESSOAL', criterio: m => m.is_formador_pessoal, campo: 'valor_5' }
+];
+
+/** Deduz o ano predominante dos lançamentos (ano mais frequente em
+ * data_recebimento); cai para o ano corrente se não houver nenhum. */
+function deduzirAno(lancamentos: ExportLancamento[]): number {
+  const contagem = new Map<number, number>();
+  for (const l of lancamentos) {
+    if (!l.data_recebimento) continue;
+    const ano = Number(l.data_recebimento.slice(0, 4));
+    if (!ano) continue;
+    contagem.set(ano, (contagem.get(ano) || 0) + 1);
+  }
+  let melhor: number | undefined;
+  let max = 0;
+  for (const [ano, n] of contagem) {
+    if (n > max) { max = n; melhor = ano; }
+  }
+  return melhor ?? new Date().getFullYear();
+}
+
+export function computeResumoSections(
+  membros: ExportMembro[],
+  lancamentos: ExportLancamento[],
+  ano?: number
+): { ano: number; sections: ResumoSection[] } {
+  const anoResolvido = ano ?? deduzirAno(lancamentos);
+
+  const sections = SECOES_RESUMO.map(sec => {
+    const rows: ResumoSectionRow[] = [];
+    for (let mes = 1; mes <= 12; mes++) {
+      const fimDoMes = new Date(anoResolvido, mes, 0); // último dia do mês
+      const membrosElegiveis = membros.filter(m => sec.criterio(m) && membroAtivoNoMes(m, fimDoMes));
+      const refsElegiveis = new Set(
+        membrosElegiveis.map(m => normalizeRefIdLocal(m.ref_externo_id)).filter((x): x is string => !!x)
+      );
+
+      const partilhantes = new Set<string>();
+      let valorRealizado = 0;
+      for (const l of lancamentos) {
+        if (!l.data_recebimento) continue;
+        const d = new Date(l.data_recebimento + 'T00:00:00');
+        if (isNaN(d.getTime()) || d.getFullYear() !== anoResolvido || d.getMonth() + 1 !== mes) continue;
+        const ref = normalizeRefIdLocal(l.membro_ref_externo_id);
+        if (!ref || !refsElegiveis.has(ref)) continue;
+        const valor = l[sec.campo];
+        if (!valor) continue;
+        valorRealizado += valor;
+        partilhantes.add(ref);
+      }
+
+      const qtd = membrosElegiveis.length;
+      rows.push({
+        mes,
+        qtd,
+        qtdPartilhas: partilhantes.size,
+        percPartilha: qtd > 0 ? partilhantes.size / qtd : 0,
+        valorRealizado
+      });
+    }
+    return { titulo: sec.titulo, qtdLabel: sec.qtdLabel, rows };
+  });
+
+  return { ano: anoResolvido, sections };
+}
+
+function resumoSectionsToAoa(ano: number, sections: ResumoSection[]): any[][] {
+  const aoa: any[][] = [
+    ['RESUMO DO SETOR DA PROVIDÊNCIA'],
+    [],
+    ['ANO:', ano]
+  ];
+  for (const sec of sections) {
+    aoa.push([]);
+    aoa.push([sec.titulo]);
+    aoa.push(['MÊS', sec.qtdLabel, 'QTD DE PARTILHAS', '% PARTILHA', 'VALOR REALIZADO']);
+    for (const row of sec.rows) {
+      aoa.push([
+        MESES_PT[row.mes - 1],
+        row.qtd,
+        row.qtdPartilhas,
+        row.percPartilha,
+        row.valorRealizado
+      ]);
+    }
+  }
+  return aoa;
+}
+
 export function exportProvidenciaWorkbook(data: {
   grupos: ExportGrupo[];
   membros: ExportMembro[];
   lancamentos: ExportLancamento[];
+  /** Ano de referência do Resumo. Se omitido, é deduzido do ano mais
+   * frequente em `lancamentos[].data_recebimento` (fallback: ano corrente). */
+  ano?: number;
 }): Blob {
   const wb = XLSX.utils.book_new();
 
@@ -446,35 +622,9 @@ export function exportProvidenciaWorkbook(data: {
     l.mensagem_enviada ? 'SIM' : 'NÃO', l.data_ultimo_envio || ''
   ]));
 
-  // --- Resumo (simplificado: totais realizados de 10%/5% por mês) ---
-  // NOTA: a aba "Resumo" original da Planilha da Providência também calcula
-  // QTD CAL, VALOR PREVISTO (por tabela de CV) e % DE REALIZAÇÃO — essa parte
-  // depende de uma tabela de valores por CV que ainda não foi mapeada para o
-  // banco, então fica para uma fase seguinte. Aqui exportamos só os valores
-  // realizados (soma de lançamentos) por mês, que já é 100% derivável do banco.
-  const totaisPorMes = new Map<string, { valor10: number; valor5: number }>();
-  for (const l of data.lancamentos) {
-    if (!l.data_recebimento) continue;
-    const chave = l.data_recebimento.slice(0, 7); // YYYY-MM
-    const atual = totaisPorMes.get(chave) || { valor10: 0, valor5: 0 };
-    atual.valor10 += l.valor_10;
-    atual.valor5 += l.valor_5;
-    totaisPorMes.set(chave, atual);
-  }
-  const mesesOrdenados = Array.from(totaisPorMes.keys()).sort();
-  const resumoAoa: any[][] = [
-    ['RESUMO DO SETOR DA PROVIDÊNCIA (valores realizados)'],
-    [],
-    ['MÊS', 'VALOR 10% REALIZADO', 'VALOR 5% REALIZADO', 'TOTAL'],
-    ...mesesOrdenados.map(m => {
-      const t = totaisPorMes.get(m)!;
-      return [m, t.valor10, t.valor5, t.valor10 + t.valor5];
-    })
-  ];
-  const totalGeral10 = mesesOrdenados.reduce((s, m) => s + totaisPorMes.get(m)!.valor10, 0);
-  const totalGeral5 = mesesOrdenados.reduce((s, m) => s + totaisPorMes.get(m)!.valor5, 0);
-  resumoAoa.push(['TOTAL GERAL', totalGeral10, totalGeral5, totalGeral10 + totalGeral5]);
-  const wsResumo = XLSX.utils.aoa_to_sheet(resumoAoa);
+  // --- Resumo (motor completo — ver computeResumoSections acima) ---
+  const { ano, sections } = computeResumoSections(data.membros, data.lancamentos, data.ano);
+  const wsResumo = XLSX.utils.aoa_to_sheet(resumoSectionsToAoa(ano, sections));
   XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
