@@ -543,6 +543,30 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
+    // METAS PROVIDÊNCIA (VALOR PREVISTO mensal — só existe para CAL-10%, CAL-5%, OBRA-10%
+    // na planilha original; aqui é digitado manualmente por mês/ano, não importado do Excel)
+    if (entity === 'metas-providencia') {
+      if (!id && method === 'GET') {
+        const ano = Number(url.searchParams.get('ano')) || new Date().getFullYear();
+        const list = await db.getMetasProvidencia(missaoFilter, ano);
+        return new Response(JSON.stringify(list), { headers });
+      }
+
+      if (!id && method === 'POST') {
+        const body: any = await context.request.json();
+        if (!['CAL_10', 'CAL_5', 'OBRA_10'].includes(body.secao)) {
+          return new Response(JSON.stringify({ erro: 'secao inválida: use CAL_10, CAL_5 ou OBRA_10.' }), { status: 400, headers });
+        }
+        const saved = await db.upsertMetaProvidencia(targetMissaoId, {
+          ano: Number(body.ano),
+          mes: Number(body.mes),
+          secao: body.secao,
+          valor_previsto: Number(body.valor_previsto) || 0
+        });
+        return new Response(JSON.stringify(saved), { status: 201, headers });
+      }
+    }
+
     // IMPORTAÇÃO EM LOTE — Planilha da Providência
     // Recebe { grupos: [...], membros: [...], lancamentos: [...] } já parseados
     // no navegador (src/utils/excel/providencia.ts) e grava em ordem: grupos -> membros -> lançamentos.
