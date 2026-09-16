@@ -1,4 +1,4 @@
-import { SupabaseDB } from '../../src/db/supabase_db';
+import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
 import { GoogleGenAI } from '@google/genai';
 
 interface Env {
@@ -574,12 +574,24 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       relatorio.membros = membrosResultado.length;
 
       // 3. Lançamentos CB (resolvendo membro_id por ref_externo_id/nome; fallback membro_nome_bruto)
-      const porRef = new Map(membrosResultado.filter(m => m.refExternoId).map(m => [String(m.refExternoId).trim(), m.id]));
-      const porNome = new Map(membrosResultado.map(m => [m.nome.trim().toLowerCase(), m.id]));
+      // Normaliza o ID igual ao Cadastro de Membros: "03" (como aparece em
+      // "Lançamento CB") e "3" (como aparece em "Cadastro de Membros") têm
+      // que casar com o mesmo membro — ver normalizeRefId em supabase_db.ts.
+      const porRef = new Map(
+        membrosResultado.filter(m => m.refExternoId).map(m => [normalizeRefId(m.refExternoId), m.id])
+      );
+      // Nome não é chave única (há homônimos reais no cadastro) — mantém o
+      // primeiro em caso de colisão, em vez de sobrescrever com o último.
+      const porNome = new Map<string, string>();
+      for (const m of membrosResultado) {
+        const k = m.nome.trim().toLowerCase();
+        if (!porNome.has(k)) porNome.set(k, m.id);
+      }
       const lancamentosResolvidos = (body.lancamentos || []).map((l: any) => {
         let membro_id: string | undefined = undefined;
-        if (l.membro_ref_externo_id && porRef.has(String(l.membro_ref_externo_id).trim())) {
-          membro_id = porRef.get(String(l.membro_ref_externo_id).trim());
+        const refKey = normalizeRefId(l.membro_ref_externo_id);
+        if (refKey && porRef.has(refKey)) {
+          membro_id = porRef.get(refKey);
         } else if (l.membro_nome_bruto && porNome.has(String(l.membro_nome_bruto).trim().toLowerCase())) {
           membro_id = porNome.get(String(l.membro_nome_bruto).trim().toLowerCase());
         }
@@ -592,7 +604,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           valor_10: Number(l.valor_10 || 0),
           valor_5: Number(l.valor_5 || 0),
           observacao: l.observacao,
-          mensagem_enviada: false
+          mensagem_enviada: !!l.mensagem_enviada,
+          data_ultimo_envio: l.data_ultimo_envio
         };
       });
       relatorio.lancamentos = await db.insertLancamentosBatch(targetMissaoId, lancamentosResolvidos);
