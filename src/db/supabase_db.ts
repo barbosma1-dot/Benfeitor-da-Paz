@@ -4,7 +4,7 @@ import {
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
   StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao,
-  NivelAcesso, UsuarioRegional
+  NivelAcesso, UsuarioRegional, Grupo, LancamentoCB
 } from '../types.js';
 
 // Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
@@ -654,6 +654,233 @@ export class SupabaseDB {
       }
     }
     return synced;
+  }
+
+  // === GRUPOS (Planilha da Providência) ===
+
+  public async getGrupos(missaoId: MissaoFilter): Promise<Grupo[]> {
+    let query = this.client.from('grupos').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('nome');
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async createGrupo(missaoId: string, g: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>): Promise<Grupo> {
+    const { data, error } = await this.client.from('grupos').insert([{
+      missao_id: toUuid(missaoId),
+      nome: g.nome,
+      tipo: g.tipo || null,
+      cev_irradiacao: g.cev_irradiacao || null,
+      formador_pastor_nome: g.formador_pastor_nome || null,
+      data_inicio: g.data_inicio || null,
+      data_encerramento: g.data_encerramento || null,
+      grupo_difusao: g.grupo_difusao ?? false
+    }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateGrupo(id: string, updates: Partial<Grupo>): Promise<Grupo> {
+    const cleanUpdates: any = { ...updates };
+    delete cleanUpdates.id;
+    delete cleanUpdates.missao_id;
+    delete cleanUpdates.criado_em;
+    const { data, error } = await this.client.from('grupos').update(cleanUpdates).eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteGrupo(id: string): Promise<void> {
+    const { error } = await this.client.from('grupos').delete().eq('id', toUuid(id));
+    if (error) throw error;
+  }
+
+  // Upsert em lote usado pela importação da Planilha da Providência.
+  // Casa por (missao_id, nome) — sem match exato, cria um grupo novo.
+  // Retorna um mapa nome (lowercase/trim) -> id, para a etapa de membros resolver grupo_id.
+  public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[]): Promise<Map<string, string>> {
+    const missao = toUuid(missaoId);
+    const { data: existentes, error: errExist } = await this.client
+      .from('grupos').select('id, nome').eq('missao_id', missao);
+    if (errExist) throw errExist;
+
+    const porNome = new Map<string, string>();
+    (existentes || []).forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
+
+    for (const g of grupos) {
+      if (!g.nome || !g.nome.trim()) continue;
+      const chave = g.nome.trim().toLowerCase();
+      const payload = {
+        missao_id: missao,
+        nome: g.nome.trim(),
+        tipo: g.tipo || null,
+        cev_irradiacao: g.cev_irradiacao || null,
+        formador_pastor_nome: g.formador_pastor_nome || null,
+        data_inicio: g.data_inicio || null,
+        data_encerramento: g.data_encerramento || null,
+        grupo_difusao: g.grupo_difusao ?? false
+      };
+
+      if (porNome.has(chave)) {
+        const { error } = await this.client.from('grupos').update(payload).eq('id', porNome.get(chave));
+        if (error) throw error;
+      } else {
+        const { data: inserted, error } = await this.client.from('grupos').insert([payload]).select('id').single();
+        if (error) throw error;
+        porNome.set(chave, inserted.id);
+      }
+    }
+    return porNome;
+  }
+
+  // === MEMBROS (campos completos da Planilha da Providência) ===
+  // Diferente de syncMembros() (usado pela integração WOPSH, que só toca
+  // nome/telefone/email), este método grava/atualiza todos os campos da
+  // Providência e é usado tanto pelo CRUD manual quanto pela importação.
+
+  public async createMembroProvidencia(missaoId: string, m: Omit<MembroObra, 'id' | 'data_sincronizacao'>): Promise<MembroObra> {
+    const { data, error } = await this.client.from('membros_obra').insert([{
+      missao_id: toUuid(missaoId),
+      ...this.membroPayload(m),
+      data_sincronizacao: new Date().toISOString()
+    }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateMembroProvidencia(id: string, updates: Partial<MembroObra>): Promise<MembroObra> {
+    const { data, error } = await this.client.from('membros_obra')
+      .update({ ...this.membroPayload(updates), data_sincronizacao: new Date().toISOString() })
+      .eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteMembro(id: string): Promise<void> {
+    const { error } = await this.client.from('membros_obra').delete().eq('id', toUuid(id));
+    if (error) throw error;
+  }
+
+  private membroPayload(m: Partial<MembroObra>): any {
+    const payload: any = {};
+    const campos: (keyof MembroObra)[] = [
+      'nome', 'ref_externo_id', 'telefone', 'email', 'cv', 'data_nascimento',
+      'data_entrada', 'data_saida', 'grupo_id', 'tipo_membro', 'centro_evangelizacao',
+      'situacao', 'is_formador_comunitario', 'is_formador_assistente', 'is_formador_pessoal',
+      'is_pastor_grupo', 'is_nucleo_grupo', 'is_acompanhador_vocacional', 'is_vocacionado'
+    ];
+    for (const c of campos) {
+      if (m[c] !== undefined) payload[c] = m[c] === '' ? null : m[c];
+    }
+    return payload;
+  }
+
+  // Upsert em lote usado pela importação. Casa por (missao_id, ref_externo_id)
+  // quando houver ID na planilha; senão por (missao_id, nome exato).
+  public async upsertMembrosBatch(missaoId: string, membros: Omit<MembroObra, 'id' | 'data_sincronizacao'>[]): Promise<{ nome: string; id: string; refExternoId?: string }[]> {
+    const missao = toUuid(missaoId);
+    const { data: existentes, error: errExist } = await this.client
+      .from('membros_obra').select('id, nome, ref_externo_id').eq('missao_id', missao);
+    if (errExist) throw errExist;
+
+    const porRef = new Map<string, any>();
+    const porNome = new Map<string, any>();
+    (existentes || []).forEach((row: any) => {
+      if (row.ref_externo_id) porRef.set(String(row.ref_externo_id).trim(), row);
+      porNome.set(row.nome.trim().toLowerCase(), row);
+    });
+
+    const resultado: { nome: string; id: string; refExternoId?: string }[] = [];
+    const now = new Date().toISOString();
+
+    for (const m of membros) {
+      if (!m.nome || !m.nome.trim()) continue;
+      const refKey = m.ref_externo_id ? String(m.ref_externo_id).trim() : null;
+      const nomeKey = m.nome.trim().toLowerCase();
+      const existente = (refKey && porRef.get(refKey)) || porNome.get(nomeKey);
+
+      const payload = { ...this.membroPayload(m), data_sincronizacao: now };
+
+      if (existente) {
+        const { error } = await this.client.from('membros_obra').update(payload).eq('id', existente.id);
+        if (error) throw error;
+        resultado.push({ nome: m.nome.trim(), id: existente.id, refExternoId: m.ref_externo_id });
+      } else {
+        const { data: inserted, error } = await this.client.from('membros_obra')
+          .insert([{ missao_id: missao, ...payload }]).select('id').single();
+        if (error) throw error;
+        resultado.push({ nome: m.nome.trim(), id: inserted.id, refExternoId: m.ref_externo_id });
+        if (refKey) porRef.set(refKey, { id: inserted.id });
+        porNome.set(nomeKey, { id: inserted.id });
+      }
+    }
+    return resultado;
+  }
+
+  // === LANÇAMENTOS CB (Planilha da Providência) ===
+
+  public async getLancamentosCB(missaoId: MissaoFilter): Promise<LancamentoCB[]> {
+    let query = this.client.from('lancamentos_cb').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('data_recebimento', { ascending: false });
+    if (error) throw error;
+    return (data || []).map((l: any) => ({ ...l, valor_10: Number(l.valor_10 || 0), valor_5: Number(l.valor_5 || 0) }));
+  }
+
+  public async createLancamentoCB(missaoId: string, l: Omit<LancamentoCB, 'id' | 'missao_id' | 'created_at'>): Promise<LancamentoCB> {
+    const { data, error } = await this.client.from('lancamentos_cb').insert([{
+      missao_id: toUuid(missaoId),
+      membro_id: l.membro_id || null,
+      membro_nome_bruto: l.membro_nome_bruto || null,
+      data_recebimento: l.data_recebimento || null,
+      disponivel: l.disponivel || null,
+      valor_10: l.valor_10 ?? 0,
+      valor_5: l.valor_5 ?? 0,
+      observacao: l.observacao || null,
+      mensagem_enviada: l.mensagem_enviada ?? false,
+      data_ultimo_envio: l.data_ultimo_envio || null
+    }]).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async updateLancamentoCB(id: string, updates: Partial<LancamentoCB>): Promise<LancamentoCB> {
+    const cleanUpdates: any = { ...updates };
+    delete cleanUpdates.id;
+    delete cleanUpdates.missao_id;
+    delete cleanUpdates.created_at;
+    const { data, error } = await this.client.from('lancamentos_cb').update(cleanUpdates).eq('id', toUuid(id)).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async deleteLancamentoCB(id: string): Promise<void> {
+    const { error } = await this.client.from('lancamentos_cb').delete().eq('id', toUuid(id));
+    if (error) throw error;
+  }
+
+  // Insert em lote usado pela importação. Lançamentos não têm chave natural
+  // de deduplicação confiável na planilha, então a importação sempre insere
+  // (reimportar o mesmo arquivo duas vezes duplica lançamentos — atenção na UI).
+  public async insertLancamentosBatch(missaoId: string, lancamentos: Omit<LancamentoCB, 'id' | 'missao_id' | 'created_at'>[]): Promise<number> {
+    if (lancamentos.length === 0) return 0;
+    const missao = toUuid(missaoId);
+    const rows = lancamentos.map(l => ({
+      missao_id: missao,
+      membro_id: l.membro_id || null,
+      membro_nome_bruto: l.membro_nome_bruto || null,
+      data_recebimento: l.data_recebimento || null,
+      disponivel: l.disponivel || null,
+      valor_10: l.valor_10 ?? 0,
+      valor_5: l.valor_5 ?? 0,
+      observacao: l.observacao || null,
+      mensagem_enviada: l.mensagem_enviada ?? false,
+      data_ultimo_envio: l.data_ultimo_envio || null
+    }));
+    const { error } = await this.client.from('lancamentos_cb').insert(rows);
+    if (error) throw error;
+    return rows.length;
   }
 
   public async createEnvioMensal(missaoId: string, e: Omit<EnvioMensal, 'id' | 'data_envio'>): Promise<EnvioMensal> {
