@@ -124,6 +124,19 @@ export interface LancamentoCB {
   created_at?: string; // ISO DateTime
 }
 
+// Seções do Resumo que têm "VALOR PREVISTO" na planilha original (digitado
+// manualmente lá, aqui vira meta editável por mês/ano).
+export type SecaoMeta = 'CAL_10' | 'CAL_5' | 'OBRA_10';
+
+export interface MetaProvidencia {
+  id: string;
+  missao_id: string;
+  ano: number;
+  mes: number; // 1-12
+  secao: SecaoMeta;
+  valor_previsto: number;
+}
+
 export interface NotificacaoPendente {
   id: string;
   benfeitor_id?: string;
