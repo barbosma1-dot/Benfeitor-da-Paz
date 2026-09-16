@@ -88,6 +88,12 @@ export interface MembroObra {
   is_nucleo_grupo: boolean;
   is_acompanhador_vocacional: boolean;
   is_vocacionado: boolean;
+
+  // Campo "GRUPO DE DIFUSÃO" da aba "Cadastro de Membros" — por MEMBRO,
+  // distinto do campo de mesmo nome em "Cadastro de Grupos" (que é por
+  // GRUPO, ver `Grupo.grupo_difusao`). Membros marcados aqui são excluídos
+  // da contagem QTD do "Resumo" (ver computeResumoSections).
+  grupo_difusao?: boolean;
 }
 
 export interface Grupo {
