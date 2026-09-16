@@ -780,7 +780,8 @@ export class SupabaseDB {
       'nome', 'ref_externo_id', 'telefone', 'email', 'cv', 'data_nascimento',
       'data_entrada', 'data_saida', 'grupo_id', 'tipo_membro', 'centro_evangelizacao',
       'situacao', 'is_formador_comunitario', 'is_formador_assistente', 'is_formador_pessoal',
-      'is_pastor_grupo', 'is_nucleo_grupo', 'is_acompanhador_vocacional', 'is_vocacionado'
+      'is_pastor_grupo', 'is_nucleo_grupo', 'is_acompanhador_vocacional', 'is_vocacionado',
+      'grupo_difusao'
     ];
     for (const c of campos) {
       if (m[c] !== undefined) payload[c] = m[c] === '' ? null : m[c];
