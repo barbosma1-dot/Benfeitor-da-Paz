@@ -1,0 +1,508 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Serviço de importação/exportação da "Planilha da Providência".
+ *
+ * Arquitetura pensada para múltiplos modelos de planilha no futuro:
+ * cada modelo implementa `PlanilhaModel<TImportPayload>` e é registrado em
+ * `PLANILHA_MODELS`. Hoje só existe o modelo `providencia`.
+ *
+ * Este módulo faz só a LEITURA/ESCRITA do .xlsx no navegador. A gravação no
+ * banco acontece no backend, via POST /api/importar-providencia (ver
+ * functions/api/[[path]].ts), que recebe o payload já estruturado por
+ * `parseProvidenciaWorkbook` e faz o upsert em lote (grupos -> membros ->
+ * lançamentos).
+ */
+import * as XLSX from 'xlsx';
+
+// ============================================================================
+// Tipos
+// ============================================================================
+
+export interface ImportGrupoRow {
+  nome: string;
+  tipo?: string;
+  cev_irradiacao?: string;
+  formador_pastor_nome?: string;
+  data_inicio?: string;
+  data_encerramento?: string;
+  grupo_difusao: boolean;
+}
+
+export interface ImportMembroRow {
+  ref_externo_id?: string;
+  nome: string;
+  cv?: string;
+  data_nascimento?: string;
+  telefone?: string;
+  email?: string;
+  data_entrada?: string;
+  grupo_nome?: string; // resolvido para grupo_id no backend
+  tipo_membro?: string;
+  is_formador_comunitario: boolean;
+  is_formador_assistente: boolean;
+  is_formador_pessoal: boolean;
+  is_pastor_grupo: boolean;
+  is_nucleo_grupo: boolean;
+  is_acompanhador_vocacional: boolean;
+  is_vocacionado: boolean;
+  data_saida?: string;
+  situacao: 'ativo' | 'inativo';
+  centro_evangelizacao?: string;
+}
+
+export interface ImportLancamentoRow {
+  membro_ref_externo_id?: string;
+  membro_nome_bruto?: string;
+  data_recebimento?: string;
+  disponivel?: string;
+  valor_10: number;
+  valor_5: number;
+  observacao?: string;
+  mensagem_enviada: boolean;
+  data_ultimo_envio?: string;
+}
+
+export interface ImportProvidenciaPayload {
+  grupos: ImportGrupoRow[];
+  membros: ImportMembroRow[];
+  lancamentos: ImportLancamentoRow[];
+}
+
+export interface ImportWarning {
+  aba: string;
+  linha: number;
+  mensagem: string;
+}
+
+export interface ImportParseResult {
+  payload: ImportProvidenciaPayload;
+  avisos: ImportWarning[];
+}
+
+// Relatório devolvido pelo backend após a gravação (ver rota importar-providencia)
+export interface ImportBackendReport {
+  grupos: number;
+  membros: number;
+  lancamentos: number;
+  avisos: string[];
+}
+
+// ============================================================================
+// Helpers de parsing (genéricos, reaproveitáveis por outros modelos)
+// ============================================================================
+
+function normalizeHeader(v: unknown): string {
+  return String(v ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // remove acentos
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+/** Acha a linha de cabeçalho de uma aba procurando uma célula cujo texto
+ * normalizado bate com `anchorText` nas primeiras `maxScanRows` linhas.
+ * Retorna o índice da linha (0-based) ou -1 se não encontrar. */
+function findHeaderRow(rows: any[][], anchorText: string, maxScanRows = 10): number {
+  const anchor = normalizeHeader(anchorText);
+  for (let r = 0; r < Math.min(maxScanRows, rows.length); r++) {
+    const row = rows[r] || [];
+    for (const cell of row) {
+      if (normalizeHeader(cell) === anchor) return r;
+    }
+  }
+  return -1;
+}
+
+/** Constrói um mapa NOME_DE_COLUNA_NORMALIZADO -> índice, a partir da linha de cabeçalho. */
+function buildColumnMap(headerRow: any[]): Map<string, number> {
+  const map = new Map<string, number>();
+  headerRow.forEach((cell, idx) => {
+    const key = normalizeHeader(cell);
+    if (key && !map.has(key)) map.set(key, idx);
+  });
+  return map;
+}
+
+function col(row: any[], colMap: Map<string, number>, ...possibleNames: string[]): any {
+  for (const name of possibleNames) {
+    const idx = colMap.get(normalizeHeader(name));
+    if (idx !== undefined) return row[idx];
+  }
+  return undefined;
+}
+
+function isRowEmpty(row: any[]): boolean {
+  return !row || row.every(c => c === undefined || c === null || String(c).trim() === '');
+}
+
+/** Converte valor de célula (serial Excel, Date, ou string) para YYYY-MM-DD. */
+function parseDateCell(value: any): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value instanceof Date) {
+    return value.toISOString().split('T')[0];
+  }
+  if (typeof value === 'number') {
+    // Serial de data do Excel (epoch 1899-12-30)
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (!parsed) return undefined;
+    const y = parsed.y, m = String(parsed.m).padStart(2, '0'), d = String(parsed.d).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(value).trim();
+  if (!str) return undefined;
+  // dd/mm/yyyy
+  const br = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (br) {
+    const [, d, m, y] = br;
+    const year = y.length === 2 ? `20${y}` : y;
+    return `${year}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  // já em ISO
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+  return undefined;
+}
+
+function parseSimNao(value: any): boolean {
+  return normalizeHeader(value) === 'SIM';
+}
+
+function parseNumero(value: any): number {
+  if (value === undefined || value === null || value === '') return 0;
+  if (typeof value === 'number') return value;
+  const n = Number(String(value).replace(/\./g, '').replace(',', '.'));
+  return isNaN(n) ? 0 : n;
+}
+
+/** Separa "287 - PADRE WEBER GALVANI PEREIRA" em { ref, nome }. */
+function parseIdNome(value: any): { ref?: string; nome?: string } {
+  const str = String(value ?? '').trim();
+  if (!str) return {};
+  const m = str.match(/^(\S+)\s*-\s*(.+)$/);
+  if (m) return { ref: m[1].trim(), nome: m[2].trim() };
+  return { nome: str };
+}
+
+function sheetToRows(workbook: XLSX.WorkBook, sheetName: string): any[][] {
+  const ws = workbook.Sheets[sheetName];
+  if (!ws) return [];
+  return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null }) as any[][];
+}
+
+// ============================================================================
+// Importação
+// ============================================================================
+
+export async function parseProvidenciaWorkbook(file: File | ArrayBuffer): Promise<ImportParseResult> {
+  const buffer = file instanceof File ? await file.arrayBuffer() : file;
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+
+  const avisos: ImportWarning[] = [];
+
+  const grupos = parseGrupos(workbook, avisos);
+  const membros = parseMembros(workbook, avisos);
+  const lancamentos = parseLancamentos(workbook, avisos);
+
+  return { payload: { grupos, membros, lancamentos }, avisos };
+}
+
+function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGrupoRow[] {
+  const ABA = 'Cadastro de Grupos';
+  const rows = sheetToRows(workbook, ABA);
+  if (rows.length === 0) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Aba não encontrada no arquivo.' });
+    return [];
+  }
+  const headerIdx = findHeaderRow(rows, 'NOME DO GRUPO/CÉLULA');
+  if (headerIdx === -1) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Cabeçalho não encontrado (esperava coluna "NOME DO GRUPO/CÉLULA").' });
+    return [];
+  }
+  const colMap = buildColumnMap(rows[headerIdx]);
+  const resultado: ImportGrupoRow[] = [];
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (isRowEmpty(row)) continue;
+    const nome = col(row, colMap, 'NOME DO GRUPO/CÉLULA');
+    if (!nome || !String(nome).trim()) continue;
+
+    resultado.push({
+      nome: String(nome).trim(),
+      tipo: col(row, colMap, 'TIPO DA CÉLULA/ GRUPO', 'TIPO DA CÉLULA/GRUPO') || undefined,
+      cev_irradiacao: col(row, colMap, 'CEV/ IRRADIAÇÃO', 'CEV/IRRADIAÇÃO') || undefined,
+      formador_pastor_nome: col(row, colMap, 'FORMADOR COMUNITÁRIO/ PASTOR', 'FORMADOR COMUNITÁRIO/PASTOR') || undefined,
+      data_inicio: parseDateCell(col(row, colMap, 'DATA DE INÍCIO')),
+      data_encerramento: parseDateCell(col(row, colMap, 'DATA DE ENCERRAMENTO')),
+      grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
+    });
+  }
+  return resultado;
+}
+
+function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportMembroRow[] {
+  const ABA = 'Cadastro de Membros';
+  const rows = sheetToRows(workbook, ABA);
+  if (rows.length === 0) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Aba não encontrada no arquivo.' });
+    return [];
+  }
+  const headerIdx = findHeaderRow(rows, 'NOME COMPLETO');
+  if (headerIdx === -1) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Cabeçalho não encontrado (esperava coluna "NOME COMPLETO").' });
+    return [];
+  }
+  const colMap = buildColumnMap(rows[headerIdx]);
+  const resultado: ImportMembroRow[] = [];
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (isRowEmpty(row)) continue;
+    const nome = col(row, colMap, 'NOME COMPLETO');
+    if (!nome || !String(nome).trim()) continue;
+
+    const idBruto = col(row, colMap, 'ID');
+    const situacaoTexto = normalizeHeader(col(row, colMap, 'SITUAÇÃO'));
+
+    resultado.push({
+      ref_externo_id: idBruto !== undefined && idBruto !== null && idBruto !== '' ? String(idBruto).trim() : undefined,
+      nome: String(nome).trim(),
+      cv: col(row, colMap, 'CV') || undefined,
+      data_nascimento: parseDateCell(col(row, colMap, 'DATA DE NASCIMENTO')),
+      telefone: col(row, colMap, 'WHATSAPP\n(com ddd, sem traços)', 'WHATSAPP') || undefined,
+      email: col(row, colMap, 'EMAIL') || undefined,
+      data_entrada: parseDateCell(col(row, colMap, 'DATA DE ENTRADA')),
+      grupo_nome: col(row, colMap, 'CÉLULA/ GRUPO', 'CÉLULA/GRUPO') || undefined,
+      tipo_membro: col(row, colMap, 'TIPO DE MEMBRO') || undefined,
+      is_formador_comunitario: parseSimNao(col(row, colMap, 'FORMADOR COMUNITÁRIO')),
+      is_formador_assistente: parseSimNao(col(row, colMap, 'FORMADOR ASSISTENTE')),
+      is_formador_pessoal: parseSimNao(col(row, colMap, 'FORMADOR PESSOAL')),
+      is_pastor_grupo: parseSimNao(col(row, colMap, 'PASTOR DE GRUPO')),
+      is_nucleo_grupo: parseSimNao(col(row, colMap, 'NÚCLEO DE GRUPO')),
+      is_acompanhador_vocacional: parseSimNao(col(row, colMap, 'ACOMPANHADOR VOCACIONAL')),
+      is_vocacionado: parseSimNao(col(row, colMap, 'VOCACIONADO')),
+      data_saida: parseDateCell(col(row, colMap, 'DATA DE SAÍDA')),
+      situacao: situacaoTexto === 'INATIVO' ? 'inativo' : 'ativo',
+      centro_evangelizacao: col(row, colMap, 'CENTRO DE EVANGELIZAÇÃO') || undefined
+    });
+  }
+  return resultado;
+}
+
+function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportLancamentoRow[] {
+  const ABA = 'Lançamento CB';
+  const rows = sheetToRows(workbook, ABA);
+  if (rows.length === 0) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Aba não encontrada no arquivo.' });
+    return [];
+  }
+  const headerIdx = findHeaderRow(rows, 'ID - NOME');
+  if (headerIdx === -1) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Cabeçalho não encontrado (esperava coluna "ID - NOME").' });
+    return [];
+  }
+  const colMap = buildColumnMap(rows[headerIdx]);
+  const resultado: ImportLancamentoRow[] = [];
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (isRowEmpty(row)) continue;
+    const idNomeRaw = col(row, colMap, 'ID - NOME');
+    if (!idNomeRaw || !String(idNomeRaw).trim()) continue;
+
+    const { ref, nome } = parseIdNome(idNomeRaw);
+    const valor10 = parseNumero(col(row, colMap, 'VALOR 10%'));
+    const valor5 = parseNumero(col(row, colMap, 'VALOR 5%'));
+
+    if (valor10 === 0 && valor5 === 0) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Lançamento de "${nome || ref}" com VALOR 10% e VALOR 5% zerados — verifique se a linha está correta.` });
+    }
+
+    resultado.push({
+      membro_ref_externo_id: ref,
+      membro_nome_bruto: nome,
+      data_recebimento: parseDateCell(col(row, colMap, 'DATA DE RECEBIMENTO')),
+      disponivel: col(row, colMap, 'DISPONÍVEL') || undefined,
+      valor_10: valor10,
+      valor_5: valor5,
+      observacao: col(row, colMap, 'OBSERVAÇÃO') || undefined,
+      // Estes dois campos mapeiam para o gap situacao/mensagem_enviada — mesmo
+      // marcados "[automático]" na planilha original, são os únicos dados
+      // reais de envio de WhatsApp que existem, então importamos.
+      mensagem_enviada: parseSimNao(col(row, colMap, 'MENSAGEM ENVIADA')),
+      data_ultimo_envio: parseDateCell(col(row, colMap, 'DATA DO ÚLTIMO ENVIO DA MENSAGEM'))
+    });
+  }
+  return resultado;
+}
+
+// ============================================================================
+// Exportação
+// ============================================================================
+
+export interface ExportGrupo {
+  nome: string; tipo?: string; cev_irradiacao?: string; formador_pastor_nome?: string;
+  data_inicio?: string; data_encerramento?: string; grupo_difusao: boolean;
+}
+export interface ExportMembro {
+  ref_externo_id?: string; nome: string; cv?: string; data_nascimento?: string;
+  telefone?: string; email?: string; data_entrada?: string; grupo_nome?: string;
+  tipo_membro?: string; is_formador_comunitario: boolean; is_formador_assistente: boolean;
+  is_formador_pessoal: boolean; is_pastor_grupo: boolean; is_nucleo_grupo: boolean;
+  is_acompanhador_vocacional: boolean; is_vocacionado: boolean; data_saida?: string;
+  situacao: 'ativo' | 'inativo'; centro_evangelizacao?: string; formador_pastor_do_grupo?: string;
+}
+export interface ExportLancamento {
+  membro_nome?: string; membro_ref_externo_id?: string; data_recebimento?: string;
+  disponivel?: string; valor_10: number; valor_5: number; observacao?: string;
+  mensagem_enviada: boolean; data_ultimo_envio?: string; grupo_nome?: string; telefone?: string;
+}
+
+function addDoubleHeaderSheet(
+  wb: XLSX.WorkBook,
+  sheetName: string,
+  columns: { manual: boolean; header: string }[],
+  dataRows: any[][]
+) {
+  const aoa: any[][] = [
+    columns.map(c => (c.manual ? '[manual]' : '[automático]')),
+    columns.map(c => c.header),
+    ...dataRows
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+}
+
+function mesAniversario(dataNascimento?: string): number | '' {
+  if (!dataNascimento) return '';
+  const d = new Date(dataNascimento + 'T00:00:00');
+  return isNaN(d.getTime()) ? '' : d.getMonth() + 1;
+}
+
+export function exportProvidenciaWorkbook(data: {
+  grupos: ExportGrupo[];
+  membros: ExportMembro[];
+  lancamentos: ExportLancamento[];
+}): Blob {
+  const wb = XLSX.utils.book_new();
+
+  // --- Cadastro de Grupos ---
+  addDoubleHeaderSheet(wb, 'Cadastro de Grupos', [
+    { manual: true, header: 'NOME DO GRUPO/CÉLULA' },
+    { manual: true, header: 'TIPO DA CÉLULA/ GRUPO' },
+    { manual: true, header: 'CEV/ IRRADIAÇÃO' },
+    { manual: true, header: 'FORMADOR COMUNITÁRIO/ PASTOR' },
+    { manual: true, header: 'DATA DE INÍCIO' },
+    { manual: true, header: 'DATA DE ENCERRAMENTO' },
+    { manual: false, header: 'SITUAÇÃO' },
+    { manual: true, header: 'GRUPO DE DIFUSÃO' }
+  ], data.grupos.map(g => [
+    g.nome, g.tipo || '', g.cev_irradiacao || '', g.formador_pastor_nome || '',
+    g.data_inicio || '', g.data_encerramento || '',
+    g.data_encerramento ? 'Encerrado' : 'Ativo',
+    g.grupo_difusao ? 'SIM' : 'NÃO'
+  ]));
+
+  // --- Cadastro de Membros ---
+  addDoubleHeaderSheet(wb, 'Cadastro de Membros', [
+    { manual: false, header: 'ID' }, { manual: true, header: 'NOME COMPLETO' },
+    { manual: true, header: 'CV' }, { manual: true, header: 'DATA DE NASCIMENTO' },
+    { manual: true, header: 'WHATSAPP\n(com ddd, sem traços)' }, { manual: true, header: 'EMAIL' },
+    { manual: true, header: 'DATA DE ENTRADA' }, { manual: true, header: 'CÉLULA/ GRUPO' },
+    { manual: true, header: 'TIPO DE MEMBRO' }, { manual: true, header: 'FORMADOR COMUNITÁRIO' },
+    { manual: true, header: 'FORMADOR ASSISTENTE' }, { manual: true, header: 'FORMADOR PESSOAL' },
+    { manual: true, header: 'PASTOR DE GRUPO' }, { manual: true, header: 'NÚCLEO DE GRUPO' },
+    { manual: true, header: 'ACOMPANHADOR VOCACIONAL' }, { manual: true, header: 'VOCACIONADO' },
+    { manual: true, header: 'DATA DE SAÍDA' }, { manual: false, header: 'SITUAÇÃO' },
+    { manual: true, header: 'CENTRO DE EVANGELIZAÇÃO' },
+    { manual: false, header: 'FORMADOR COMUNITÁRIO/ \nPASTOR DE GRUPO' },
+    { manual: false, header: 'MÊS ANIVERSÁRIO' }
+  ], data.membros.map((m, i) => [
+    m.ref_externo_id || i + 1, m.nome, m.cv || '', m.data_nascimento || '',
+    m.telefone || '', m.email || '', m.data_entrada || '', m.grupo_nome || '',
+    m.tipo_membro || '',
+    m.is_formador_comunitario ? 'SIM' : '', m.is_formador_assistente ? 'SIM' : '',
+    m.is_formador_pessoal ? 'SIM' : '', m.is_pastor_grupo ? 'SIM' : '',
+    m.is_nucleo_grupo ? 'SIM' : '', m.is_acompanhador_vocacional ? 'SIM' : '',
+    m.is_vocacionado ? 'SIM' : '',
+    m.data_saida || '', m.situacao === 'inativo' ? 'Inativo' : 'Ativo',
+    m.centro_evangelizacao || '', m.formador_pastor_do_grupo || '',
+    mesAniversario(m.data_nascimento)
+  ]));
+
+  // --- Lançamento CB ---
+  addDoubleHeaderSheet(wb, 'Lançamento CB', [
+    { manual: true, header: 'ID - NOME' }, { manual: true, header: 'DATA DE RECEBIMENTO' },
+    { manual: true, header: 'DISPONÍVEL' }, { manual: true, header: 'VALOR 10%' },
+    { manual: true, header: 'VALOR 5%' }, { manual: true, header: 'OBSERVAÇÃO' },
+    { manual: false, header: 'CÉLULA/GRUPO' }, { manual: false, header: 'TELEFONE' },
+    { manual: true, header: 'MENSAGEM ENVIADA' }, { manual: false, header: 'DATA DO ÚLTIMO ENVIO DA MENSAGEM' }
+  ], data.lancamentos.map(l => [
+    l.membro_ref_externo_id ? `${l.membro_ref_externo_id} - ${l.membro_nome || ''}` : (l.membro_nome || ''),
+    l.data_recebimento || '', l.disponivel || '', l.valor_10, l.valor_5, l.observacao || '',
+    l.grupo_nome || '', l.telefone || '',
+    l.mensagem_enviada ? 'SIM' : 'NÃO', l.data_ultimo_envio || ''
+  ]));
+
+  // --- Resumo (simplificado: totais realizados de 10%/5% por mês) ---
+  // NOTA: a aba "Resumo" original da Planilha da Providência também calcula
+  // QTD CAL, VALOR PREVISTO (por tabela de CV) e % DE REALIZAÇÃO — essa parte
+  // depende de uma tabela de valores por CV que ainda não foi mapeada para o
+  // banco, então fica para uma fase seguinte. Aqui exportamos só os valores
+  // realizados (soma de lançamentos) por mês, que já é 100% derivável do banco.
+  const totaisPorMes = new Map<string, { valor10: number; valor5: number }>();
+  for (const l of data.lancamentos) {
+    if (!l.data_recebimento) continue;
+    const chave = l.data_recebimento.slice(0, 7); // YYYY-MM
+    const atual = totaisPorMes.get(chave) || { valor10: 0, valor5: 0 };
+    atual.valor10 += l.valor_10;
+    atual.valor5 += l.valor_5;
+    totaisPorMes.set(chave, atual);
+  }
+  const mesesOrdenados = Array.from(totaisPorMes.keys()).sort();
+  const resumoAoa: any[][] = [
+    ['RESUMO DO SETOR DA PROVIDÊNCIA (valores realizados)'],
+    [],
+    ['MÊS', 'VALOR 10% REALIZADO', 'VALOR 5% REALIZADO', 'TOTAL'],
+    ...mesesOrdenados.map(m => {
+      const t = totaisPorMes.get(m)!;
+      return [m, t.valor10, t.valor5, t.valor10 + t.valor5];
+    })
+  ];
+  const totalGeral10 = mesesOrdenados.reduce((s, m) => s + totaisPorMes.get(m)!.valor10, 0);
+  const totalGeral5 = mesesOrdenados.reduce((s, m) => s + totaisPorMes.get(m)!.valor5, 0);
+  resumoAoa.push(['TOTAL GERAL', totalGeral10, totalGeral5, totalGeral10 + totalGeral5]);
+  const wsResumo = XLSX.utils.aoa_to_sheet(resumoAoa);
+  XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
+
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return new Blob([wbout], { type: 'application/octet-stream' });
+}
+
+export function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// ============================================================================
+// Registro de modelos (para suportar novas planilhas no futuro)
+// ============================================================================
+
+export const PLANILHA_MODELS = {
+  providencia: {
+    id: 'providencia' as const,
+    label: 'Planilha da Providência',
+    parse: parseProvidenciaWorkbook,
+    exportWorkbook: exportProvidenciaWorkbook
+  }
+};
+
+export type PlanilhaModelId = keyof typeof PLANILHA_MODELS;
