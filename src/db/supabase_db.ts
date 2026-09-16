@@ -4,7 +4,7 @@ import {
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
   StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao,
-  NivelAcesso, UsuarioRegional, Grupo, LancamentoCB
+  NivelAcesso, UsuarioRegional, Grupo, LancamentoCB, MetaProvidencia, SecaoMeta
 } from '../types.js';
 
 // Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
@@ -706,6 +706,33 @@ export class SupabaseDB {
   public async deleteGrupo(id: string): Promise<void> {
     const { error } = await this.client.from('grupos').delete().eq('id', toUuid(id));
     if (error) throw error;
+  }
+
+  // === METAS PROVIDÊNCIA (VALOR PREVISTO mensal — CAL 10/5%, OBRA 10%) ===
+
+  public async getMetasProvidencia(missaoId: MissaoFilter, ano: number): Promise<MetaProvidencia[]> {
+    let query = this.client.from('metas_providencia').select('*').eq('ano', ano);
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  }
+
+  public async upsertMetaProvidencia(missaoId: string, m: { ano: number; mes: number; secao: SecaoMeta; valor_previsto: number }): Promise<MetaProvidencia> {
+    const { data, error } = await this.client
+      .from('metas_providencia')
+      .upsert([{
+        missao_id: toUuid(missaoId),
+        ano: m.ano,
+        mes: m.mes,
+        secao: m.secao,
+        valor_previsto: m.valor_previsto,
+        atualizado_em: new Date().toISOString()
+      }], { onConflict: 'missao_id,ano,mes,secao' })
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
   }
 
   // Upsert em lote usado pela importação da Planilha da Providência.
