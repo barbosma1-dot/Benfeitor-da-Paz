@@ -400,6 +400,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           data_nascimento: body.data_nascimento,
           status: body.status || 'ativo',
           origem: body.origem,
+          data_entrada: body.data_entrada,
+          data_saida: body.data_saida,
           foto_url
         });
         return new Response(JSON.stringify(newB), { status: 201, headers });
@@ -414,7 +416,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           endereco: body.endereco,
           data_nascimento: body.data_nascimento,
           status: body.status,
-          origem: body.origem
+          origem: body.origem,
+          data_entrada: body.data_entrada,
+          data_saida: body.data_saida
         };
         if (body.foto_base64) {
           updates.foto_url = await db.uploadFoto(body.foto_base64);
@@ -443,9 +447,22 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           tipo_id: body.tipo_id,
           valor: body.valor ? Number(body.valor) : undefined,
           descricao: body.descricao,
-          data: body.data || new Date().toISOString().split('T')[0]
+          data: body.data || new Date().toISOString().split('T')[0],
+          confirmado_10: body.confirmado_10 ?? false
         });
         return new Response(JSON.stringify(newD), { status: 201, headers });
+      }
+
+      if (id && method === 'PUT') {
+        const body: any = await context.request.json();
+        const updates: any = {};
+        if (body.valor !== undefined) updates.valor = body.valor !== null ? Number(body.valor) : null;
+        if (body.descricao !== undefined) updates.descricao = body.descricao;
+        if (body.data !== undefined) updates.data = body.data;
+        if (body.tipo_id !== undefined) updates.tipo_id = body.tipo_id;
+        if (body.confirmado_10 !== undefined) updates.confirmado_10 = body.confirmado_10;
+        const updated = await db.updateBenfeitoria(id, updates);
+        return new Response(JSON.stringify(updated), { headers });
       }
 
       if (id && method === 'DELETE') {
@@ -544,7 +561,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     }
 
     // METAS PROVIDÊNCIA (VALOR PREVISTO mensal — só existe para CAL-10%, CAL-5%, OBRA-10%
-    // na planilha original; aqui é digitado manualmente por mês/ano, não importado do Excel)
+    // e Benfeitor da Paz na planilha original; aqui é digitado manualmente por mês/ano,
+    // não importado do Excel)
     if (entity === 'metas-providencia') {
       if (!id && method === 'GET') {
         const ano = Number(url.searchParams.get('ano')) || new Date().getFullYear();
@@ -554,8 +572,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        if (!['CAL_10', 'CAL_5', 'OBRA_10'].includes(body.secao)) {
-          return new Response(JSON.stringify({ erro: 'secao inválida: use CAL_10, CAL_5 ou OBRA_10.' }), { status: 400, headers });
+        if (!['CAL_10', 'CAL_5', 'OBRA_10', 'BENFEITOR'].includes(body.secao)) {
+          return new Response(JSON.stringify({ erro: 'secao inválida: use CAL_10, CAL_5, OBRA_10 ou BENFEITOR.' }), { status: 400, headers });
         }
         const saved = await db.upsertMetaProvidencia(targetMissaoId, {
           ano: Number(body.ano),
