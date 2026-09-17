@@ -412,6 +412,12 @@ export interface ExportLancamento {
   disponivel?: string; valor_10: number; valor_5: number; observacao?: string;
   mensagem_enviada: boolean; data_ultimo_envio?: string; grupo_nome?: string; telefone?: string;
 }
+export interface ExportBenfeitor {
+  id: string; nome: string; data_entrada?: string; data_saida?: string;
+}
+export interface ExportBenfeitoria {
+  benfeitor_id: string; data?: string; valor?: number; confirmado_10?: boolean;
+}
 
 function addDoubleHeaderSheet(
   wb: XLSX.WorkBook,
@@ -449,10 +455,9 @@ function mesAniversario(dataNascimento?: string): number | '' {
 // Por isso este motor recalcula a partir do banco (todos os lançamentos,
 // join correto por membro), em vez de tentar reproduzir esse comportamento.
 //
-// Ficam de fora do escopo (domínios de dado ainda não mapeados):
-//  - "BENFEITOR DA PAZ" (vem do Cadastro de Benfeitores, fora de
-//    grupos/membros/lançamentos-CB).
-// (VALOR PREVISTO/% REALIZAÇÃO e COMUNIDADE DE VIDA já implementados abaixo.)
+// (VALOR PREVISTO/% REALIZAÇÃO, COMUNIDADE DE VIDA e BENFEITOR DA PAZ —
+// este último vindo do domínio de Benfeitores/CRM, não de
+// grupos/membros/lançamentos-CB — já implementados abaixo.)
 // ============================================================================
 
 const MESES_PT = [
@@ -555,6 +560,65 @@ export function computeComunidadeVidaSection(
   return rows;
 }
 
+// ----------------------------------------------------------------------------
+// "BENFEITOR DA PAZ" — vem do domínio de Benfeitores/CRM (abas "Cadastro dos
+// Benfeitores" e "Lançamento Benfeitor" na planilha original), não do
+// domínio de grupos/membros/lançamentos-CB usado pelas demais seções.
+// Mesma estrutura de coluna que CAL/OBRA (QTD, QTD DE PARTILHAS, % PARTILHA,
+// VALOR PREVISTO, VALOR REALIZADO): reaproveita `ResumoSectionRow` e o
+// mecanismo de Metas (chave `BENFEITOR-{mes}`), mas com uma janela de
+// "ativo no mês" própria (data_entrada/data_saida do benfeitor) e
+// "confirmação de recebimento" (coluna "SIM 10%" -> confirmado_10) em vez
+// de elegibilidade por tipo_membro.
+// ============================================================================
+
+function benfeitorAtivoNoMes(b: ExportBenfeitor, fimDoMes: Date): boolean {
+  if (!b.data_entrada) return false;
+  const entrada = new Date(b.data_entrada + 'T00:00:00');
+  if (isNaN(entrada.getTime()) || entrada > fimDoMes) return false;
+  if (b.data_saida) {
+    const saida = new Date(b.data_saida + 'T00:00:00');
+    if (!isNaN(saida.getTime()) && saida <= fimDoMes) return false;
+  }
+  return true;
+}
+
+export function computeBenfeitorDaPazSection(
+  benfeitores: ExportBenfeitor[],
+  benfeitorias: ExportBenfeitoria[],
+  ano: number,
+  /** Meta mensal (VALOR PREVISTO), chave `BENFEITOR-${mes}` -> valor. */
+  metas?: Record<string, number>
+): ResumoSection {
+  const rows: ResumoSectionRow[] = [];
+  for (let mes = 1; mes <= 12; mes++) {
+    const fimDoMes = new Date(ano, mes, 0);
+    const qtd = benfeitores.filter(b => benfeitorAtivoNoMes(b, fimDoMes)).length;
+
+    const partilhantes = new Set<string>();
+    let valorRealizado = 0;
+    for (const d of benfeitorias) {
+      if (!d.confirmado_10 || !d.data) continue;
+      const data = new Date(d.data + 'T00:00:00');
+      if (isNaN(data.getTime()) || data.getFullYear() !== ano || data.getMonth() + 1 !== mes) continue;
+      valorRealizado += d.valor || 0;
+      partilhantes.add(d.benfeitor_id);
+    }
+
+    const valorPrevisto = metas?.[`BENFEITOR-${mes}`];
+    rows.push({
+      mes,
+      qtd,
+      qtdPartilhas: partilhantes.size,
+      percPartilha: qtd > 0 ? partilhantes.size / qtd : 0,
+      valorRealizado,
+      valorPrevisto: valorPrevisto ?? 0,
+      percRealizacao: valorPrevisto ? valorRealizado / valorPrevisto : undefined
+    });
+  }
+  return { titulo: 'BENFEITOR DA PAZ', qtdLabel: 'QTD BENFEITOR', rows };
+}
+
 type CampoValor = 'valor_10' | 'valor_5';
 type MetaSecaoId = 'CAL_10' | 'CAL_5' | 'OBRA_10';
 interface DefinicaoSecao {
@@ -605,8 +669,12 @@ export function computeResumoSections(
   lancamentos: ExportLancamento[],
   ano?: number,
   /** Metas mensais (VALOR PREVISTO), chave `${metaId}-${mes}` -> valor.
-   * Só usada pelas 3 seções que têm metaId (CAL-10%, CAL-5%, OBRA-10%). */
-  metas?: Record<string, number>
+   * Usada pelas 4 seções que têm metaId (CAL-10%, CAL-5%, OBRA-10%, BENFEITOR). */
+  metas?: Record<string, number>,
+  /** Domínio de Benfeitores/CRM, para a seção "BENFEITOR DA PAZ" (opcional —
+   * some do Resumo se omitido). */
+  benfeitores?: ExportBenfeitor[],
+  benfeitorias?: ExportBenfeitoria[]
 ): { ano: number; sections: ResumoSection[]; comunidadeVida: ResumoComunidadeVidaRow[] } {
   const anoResolvido = ano ?? deduzirAno(lancamentos);
 
@@ -649,6 +717,13 @@ export function computeResumoSections(
     }
     return { titulo: sec.titulo, qtdLabel: sec.qtdLabel, rows };
   });
+
+  if (benfeitores && benfeitorias) {
+    const benfeitorSection = computeBenfeitorDaPazSection(benfeitores, benfeitorias, anoResolvido, metas);
+    // Posição certa do Resumo: logo depois de OBRA-10% (índice 2 em SECOES_RESUMO).
+    const posicaoObra10 = SECOES_RESUMO.findIndex(s => s.metaId === 'OBRA_10');
+    sections.splice(posicaoObra10 + 1, 0, benfeitorSection);
+  }
 
   const comunidadeVida = computeComunidadeVidaSection(membros, anoResolvido);
 
@@ -697,6 +772,11 @@ export function exportProvidenciaWorkbook(data: {
   ano?: number;
   /** Metas mensais (VALOR PREVISTO), chave `${metaId}-${mes}` -> valor. */
   metas?: Record<string, number>;
+  /** Domínio de Benfeitores/CRM, para a seção "BENFEITOR DA PAZ" no Resumo.
+   * Se omitido (ex.: rotas indisponíveis), a seção some do Resumo em vez de
+   * quebrar a exportação. */
+  benfeitores?: ExportBenfeitor[];
+  benfeitorias?: ExportBenfeitoria[];
 }): Blob {
   const wb = XLSX.utils.book_new();
 
@@ -760,7 +840,9 @@ export function exportProvidenciaWorkbook(data: {
   ]));
 
   // --- Resumo (motor completo — ver computeResumoSections acima) ---
-  const { ano, sections, comunidadeVida } = computeResumoSections(data.membros, data.lancamentos, data.ano, data.metas);
+  const { ano, sections, comunidadeVida } = computeResumoSections(
+    data.membros, data.lancamentos, data.ano, data.metas, data.benfeitores, data.benfeitorias
+  );
   const wsResumo = XLSX.utils.aoa_to_sheet(resumoSectionsToAoa(ano, sections, comunidadeVida));
   XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo');
 
