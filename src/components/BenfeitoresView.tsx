@@ -22,6 +22,7 @@ interface BenfeitoresViewProps {
   onUpdateBenfeitor: (id: string, data: any) => Promise<void>;
   onDeleteBenfeitor: (id: string) => Promise<void>;
   onAddBenfeitoria: (data: any) => Promise<void>;
+  onUpdateBenfeitoria: (id: string, data: any) => Promise<void>;
   onDeleteBenfeitoria: (id: string) => Promise<void>;
   onAddInteracao: (data: any) => Promise<void>;
   onAddOracao: (data: any) => Promise<void>;
@@ -40,6 +41,7 @@ export default function BenfeitoresView({
   onUpdateBenfeitor,
   onDeleteBenfeitor,
   onAddBenfeitoria,
+  onUpdateBenfeitoria,
   onDeleteBenfeitoria,
   onAddInteracao,
   onAddOracao
@@ -58,6 +60,8 @@ export default function BenfeitoresView({
   const [formTelefone, setFormTelefone] = useState('');
   const [formEndereco, setFormEndereco] = useState('');
   const [formDataNascimento, setFormDataNascimento] = useState('');
+  const [formDataEntrada, setFormDataEntrada] = useState('');
+  const [formDataSaida, setFormDataSaida] = useState('');
   const [formStatus, setFormStatus] = useState<StatusBenfeitor>('ativo');
   const [formOrigem, setFormOrigem] = useState('');
   const [formFotoBase64, setFormFotoBase64] = useState<string>('');
@@ -68,6 +72,7 @@ export default function BenfeitoresView({
   const [doacaoValor, setDoacaoValor] = useState('');
   const [doacaoDesc, setDoacaoDesc] = useState('');
   const [doacaoData, setDoacaoData] = useState(new Date().toISOString().split('T')[0]);
+  const [doacaoConfirmado10, setDoacaoConfirmado10] = useState(false);
 
   const [isAddInteracaoOpen, setIsAddInteracaoOpen] = useState(false);
   const [interacaoCanal, setInteracaoCanal] = useState<CanalInteracao>('whatsapp');
@@ -210,6 +215,8 @@ export default function BenfeitoresView({
       setFormTelefone(ben.telefone || '');
       setFormEndereco(ben.endereco || '');
       setFormDataNascimento(ben.data_nascimento || '');
+      setFormDataEntrada(ben.data_entrada || '');
+      setFormDataSaida(ben.data_saida || '');
       setFormStatus(ben.status);
       setFormOrigem(ben.origem || '');
       setFormFotoBase64('');
@@ -220,6 +227,8 @@ export default function BenfeitoresView({
       setFormTelefone('');
       setFormEndereco('');
       setFormDataNascimento('');
+      setFormDataEntrada('');
+      setFormDataSaida('');
       setFormStatus('ativo');
       setFormOrigem('');
       setFormFotoBase64('');
@@ -237,6 +246,8 @@ export default function BenfeitoresView({
       telefone: formTelefone || undefined,
       endereco: formEndereco || undefined,
       data_nascimento: formDataNascimento || undefined,
+      data_entrada: formDataEntrada || undefined,
+      data_saida: formDataSaida || undefined,
       status: formStatus,
       origem: formOrigem || undefined,
       foto_base64: formFotoBase64 || undefined
@@ -271,11 +282,13 @@ export default function BenfeitoresView({
       tipo_id: doacaoTipo,
       valor: doacaoValor ? Number(doacaoValor) : undefined,
       descricao: doacaoDesc || undefined,
-      data: doacaoData
+      data: doacaoData,
+      confirmado_10: doacaoConfirmado10
     });
     setDoacaoTipo('');
     setDoacaoValor('');
     setDoacaoDesc('');
+    setDoacaoConfirmado10(false);
     setIsAddDoacaoOpen(false);
   };
 
@@ -315,6 +328,8 @@ export default function BenfeitoresView({
       'Endereço': b.endereco || '',
       'Data de Nascimento': b.data_nascimento || '',
       'Status': b.status,
+      'Data de Entrada': b.data_entrada || '',
+      'Data de Saída': b.data_saida || '',
       'Origem / Campanha': b.origem || '',
       'Data de Cadastro': b.data_cadastro ? new Date(b.data_cadastro).toLocaleDateString('pt-BR') : ''
     }));
@@ -610,6 +625,15 @@ export default function BenfeitoresView({
                           />
                         </div>
                       </div>
+                      <label className="flex items-center gap-1.5 text-[10px] font-bold text-gray-600 pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={doacaoConfirmado10}
+                          onChange={(e) => setDoacaoConfirmado10(e.target.checked)}
+                          className="rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
+                        />
+                        Confirmado (SIM 10%)
+                      </label>
                       <div className="flex justify-end gap-1.5 pt-1">
                         <button
                           type="button"
@@ -653,16 +677,31 @@ export default function BenfeitoresView({
                                 {d.descricao || 'Sem descrição'} | {new Date(d.data).toLocaleDateString('pt-BR')}
                               </p>
                             </div>
-                            <button
-                              onClick={async () => {
-                                if (confirm('Excluir este lançamento de benfeitoria?')) {
-                                  await onDeleteBenfeitoria(d.id);
-                                }
-                              }}
-                              className="text-gray-400 hover:text-rose-500 transition-colors p-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={async () => {
+                                  await onUpdateBenfeitoria(d.id, { confirmado_10: !d.confirmado_10 });
+                                }}
+                                title={d.confirmado_10 ? 'Confirmado — clique para desmarcar' : 'Marcar como confirmado (SIM 10%)'}
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+                                  d.confirmado_10
+                                    ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                                    : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" /> {d.confirmado_10 ? 'Confirmado' : 'Confirmar'}
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  if (confirm('Excluir este lançamento de benfeitoria?')) {
+                                    await onDeleteBenfeitoria(d.id);
+                                  }
+                                }}
+                                className="text-gray-400 hover:text-rose-500 transition-colors p-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                         );
                       })
@@ -1020,6 +1059,28 @@ export default function BenfeitoresView({
                     placeholder="Ex: Rádio Shalom, Redes"
                     value={formOrigem}
                     onChange={(e) => setFormOrigem(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-yellow-500"
+                  />
+                </div>
+              </div>
+
+              {/* Entrada/Saída — janela usada na seção "Benfeitor da Paz" do Resumo de Providência */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-gray-600 block mb-1">Data de Entrada</label>
+                  <input
+                    type="date"
+                    value={formDataEntrada}
+                    onChange={(e) => setFormDataEntrada(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-yellow-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-gray-600 block mb-1">Data de Saída</label>
+                  <input
+                    type="date"
+                    value={formDataSaida}
+                    onChange={(e) => setFormDataSaida(e.target.value)}
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-yellow-500"
                   />
                 </div>
