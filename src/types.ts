@@ -20,6 +20,11 @@ export interface Benfeitor {
   data_cadastro: string; // ISO DateTime
   status: StatusBenfeitor;
   origem?: string;
+
+  // Janela de vínculo para contagem "ativo no mês" na seção Benfeitor da Paz
+  // do Resumo de Providência (mesmo padrão de MembroObra.data_entrada/data_saida).
+  data_entrada?: string; // YYYY-MM-DD
+  data_saida?: string; // YYYY-MM-DD
 }
 
 export interface TipoBenfeitoria {
@@ -34,6 +39,11 @@ export interface Benfeitoria {
   valor?: number; // Usado quando tipo = Dinheiro
   descricao?: string;
   data: string; // YYYY-MM-DD
+
+  // Coluna "SIM 10%" da planilha original: confirmação de recebimento,
+  // usada pela seção Benfeitor da Paz do Resumo de Providência
+  // (% PARTILHA / VALOR REALIZADO só contam doações confirmadas).
+  confirmado_10?: boolean;
 }
 
 export interface Interacao {
@@ -126,7 +136,7 @@ export interface LancamentoCB {
 
 // Seções do Resumo que têm "VALOR PREVISTO" na planilha original (digitado
 // manualmente lá, aqui vira meta editável por mês/ano).
-export type SecaoMeta = 'CAL_10' | 'CAL_5' | 'OBRA_10';
+export type SecaoMeta = 'CAL_10' | 'CAL_5' | 'OBRA_10' | 'BENFEITOR';
 
 export interface MetaProvidencia {
   id: string;
