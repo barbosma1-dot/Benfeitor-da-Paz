@@ -458,6 +458,8 @@ export class SupabaseDB {
       data_nascimento: b.data_nascimento || null,
       status: b.status || 'ativo',
       origem: b.origem || null,
+      data_entrada: b.data_entrada || null,
+      data_saida: b.data_saida || null,
       data_cadastro: new Date().toISOString()
     }]).select().single();
 
@@ -498,8 +500,27 @@ export class SupabaseDB {
       tipo_id: toUuid(d.tipo_id),
       valor: d.valor !== undefined ? d.valor : null,
       descricao: d.descricao || null,
-      data: d.data
+      data: d.data,
+      confirmado_10: d.confirmado_10 ?? false
     }]).select().single();
+
+    if (error) throw error;
+    return {
+      ...data,
+      valor: data.valor !== null ? Number(data.valor) : undefined
+    };
+  }
+
+  public async updateBenfeitoria(id: string, updates: Partial<Benfeitoria>): Promise<Benfeitoria> {
+    const cleanUpdates = { ...updates };
+    delete cleanUpdates.id;
+
+    const { data, error } = await this.client
+      .from('benfeitorias')
+      .update(cleanUpdates)
+      .eq('id', toUuid(id))
+      .select()
+      .single();
 
     if (error) throw error;
     return {
