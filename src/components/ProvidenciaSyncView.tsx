@@ -151,11 +151,13 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
     setErro(null);
     try {
       const anoExport = new Date().getFullYear();
-      const [resGrupos, resMembros, resLancamentos, resMetas] = await Promise.all([
+      const [resGrupos, resMembros, resLancamentos, resMetas, resBenfeitores, resBenfeitorias] = await Promise.all([
         apiFetch('/api/grupos'),
         apiFetch('/api/membros'),
         apiFetch('/api/lancamentos-cb'),
-        apiFetch(`/api/metas-providencia?ano=${anoExport}`)
+        apiFetch(`/api/metas-providencia?ano=${anoExport}`),
+        apiFetch('/api/benfeitores'),
+        apiFetch('/api/benfeitorias')
       ]);
       if (!resGrupos.ok || !resMembros.ok || !resLancamentos.ok) {
         throw new Error('Falha ao buscar os dados atuais do servidor para exportação.');
@@ -166,6 +168,29 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       const metasRaw = resMetas.ok ? await resMetas.json() : [];
       const metas: Record<string, number> = {};
       for (const m of metasRaw) metas[`${m.secao}-${m.mes}`] = Number(m.valor_previsto) || 0;
+
+      // Benfeitor da Paz: domínio separado (CRM). Se as rotas falharem, a
+      // seção simplesmente some do Resumo em vez de quebrar a exportação.
+      let benfeitores: { id: string; nome: string; data_entrada?: string; data_saida?: string }[] | undefined;
+      let benfeitorias: { benfeitor_id: string; data?: string; valor?: number; confirmado_10?: boolean }[] | undefined;
+      try {
+        if (resBenfeitores.ok && resBenfeitorias.ok) {
+          const benfeitoresRaw = await resBenfeitores.json();
+          const benfeitoriasRaw = await resBenfeitorias.json();
+          benfeitores = benfeitoresRaw.map((b: any) => ({
+            id: b.id, nome: b.nome, data_entrada: b.data_entrada, data_saida: b.data_saida
+          }));
+          benfeitorias = benfeitoriasRaw.map((d: any) => ({
+            benfeitor_id: d.benfeitor_id, data: d.data,
+            valor: d.valor !== undefined && d.valor !== null ? Number(d.valor) : undefined,
+            confirmado_10: !!d.confirmado_10
+          }));
+        }
+      } catch (e) {
+        console.error('[ProvidenciaSyncView] erro ao buscar benfeitores/benfeitorias (seção Benfeitor da Paz ficará de fora):', e);
+        benfeitores = undefined;
+        benfeitorias = undefined;
+      }
 
       const grupoPorId = new Map(grupos.map((g: any) => [g.id, g]));
 
@@ -198,7 +223,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         };
       });
 
-      const blob = exportProvidenciaWorkbook({ grupos, membros, lancamentos, ano: anoExport, metas });
+      const blob = exportProvidenciaWorkbook({ grupos, membros, lancamentos, ano: anoExport, metas, benfeitores, benfeitorias });
       downloadBlob(blob, `Planilha_da_Providencia_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch (e: any) {
       console.error('[ProvidenciaSyncView] erro na exportação:', e);
@@ -279,7 +304,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
           <Download className="w-4 h-4" /> Exportar Planilha da Providência
         </h2>
         <p className="text-xs text-gray-500 mb-4">
-          Gera um novo .xlsx com os dados atuais do banco, no formato de 3 abas da Providência. A aba "Resumo" exportada inclui valor previsto/% de realização (CAL e OBRA, a partir das metas cadastradas em "Metas") e a seção "Comunidade de Vida". A seção "Benfeitor da Paz" ainda não está incluída, pois depende dos dados de benfeitores/benfeitorias.
+          Gera um novo .xlsx com os dados atuais do banco, no formato de 3 abas da Providência. A aba "Resumo" exportada inclui valor previsto/% de realização (CAL, OBRA e Benfeitor da Paz, a partir das metas cadastradas em "Metas") e as seções "Benfeitor da Paz" e "Comunidade de Vida".
         </p>
         <button
           onClick={exportar}
@@ -753,14 +778,15 @@ function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?: Reques
 }
 
 // ============================================================================
-// Aba 4 — Metas (VALOR PREVISTO mensal: CAL-10%, CAL-5%, OBRA-10%)
+// Aba 4 — Metas (VALOR PREVISTO mensal: CAL-10%, CAL-5%, OBRA-10%, Benfeitor da Paz)
 // ============================================================================
 
 const MESES_METAS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const SECOES_METAS: { id: SecaoMeta; label: string }[] = [
   { id: 'CAL_10', label: 'CAL - 10%' },
   { id: 'CAL_5', label: 'CAL - 5%' },
-  { id: 'OBRA_10', label: 'OBRA - 10%' }
+  { id: 'OBRA_10', label: 'OBRA - 10%' },
+  { id: 'BENFEITOR', label: 'Benfeitor da Paz' }
 ];
 
 function MetasTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
