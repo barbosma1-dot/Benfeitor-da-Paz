@@ -462,6 +462,23 @@ export default function App() {
     }
   };
 
+  const handleUpdateBenfeitoria = async (id: string, updates: any) => {
+    try {
+      const res = await apiFetch(`/api/benfeitorias/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      if (res.ok) {
+        const atualizada = await res.json();
+        setBenfeitorias(prev => prev.map(d => d.id === id ? atualizada : d));
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao atualizar benfeitoria.');
+    }
+  };
+
   const handleDeleteBenfeitoria = async (id: string) => {
     try {
       const res = await apiFetch(`/api/benfeitorias/${id}`, {
@@ -1009,6 +1026,7 @@ export default function App() {
                     onUpdateBenfeitor={handleUpdateBenfeitor}
                     onDeleteBenfeitor={handleDeleteBenfeitor}
                     onAddBenfeitoria={handleAddBenfeitoria}
+                    onUpdateBenfeitoria={handleUpdateBenfeitoria}
                     onDeleteBenfeitoria={handleDeleteBenfeitoria}
                     onAddInteracao={handleAddInteracao}
                     onAddOracao={handleAddOracao}
