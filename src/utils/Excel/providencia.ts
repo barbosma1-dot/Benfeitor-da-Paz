@@ -222,8 +222,18 @@ export async function parseProvidenciaWorkbook(
   onProgress?: (etapa: string) => void
 ): Promise<ImportParseResult> {
   onProgress?.('Abrindo arquivo...');
+  await tick(); // deixa o navegador pintar o spinner antes do parse pesado abaixo
   const buffer = file instanceof File ? await file.arrayBuffer() : file;
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  // IMPORTANTE: restringe a leitura às 3 abas realmente usadas por este
+  // importador. A "Planilha da Providência" tem ~19 abas no total, várias
+  // delas enormes só por causa de fórmulas de relatório/validação (ex.:
+  // "Relatório 1 - SIMNÃO" vai até a linha 5265). Sem o filtro `sheets`, o
+  // SheetJS processa as 19 abas inteiras de forma síncrona antes de devolver
+  // o controle ao navegador — em um arquivo de vários MB isso trava a aba
+  // por tempo suficiente para o Chrome mostrar "Página não está respondendo".
+  // Com o filtro, as demais abas nem chegam a ser parseadas.
+  const ABAS_NECESSARIAS = ['Cadastro de Grupos', 'Cadastro de Membros', 'Lançamento CB'];
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true, sheets: ABAS_NECESSARIAS });
 
   const avisos: ImportWarning[] = [];
 
