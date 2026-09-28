@@ -1006,24 +1006,53 @@ export class SupabaseDB {
     if (error) throw error;
   }
 
-  // Insert em lote usado pela importação. Lançamentos não têm chave natural
-  // de deduplicação confiável na planilha, então a importação sempre insere
-  // (reimportar o mesmo arquivo duas vezes duplica lançamentos — atenção na UI).
+  // Insert em lote usado pela importação, SEM duplicar o que já existe.
+  // Lançamentos não têm ID na planilha, então a "identidade" de um lançamento é
+  // (membro, data de recebimento, valor 10%, valor 5%). A comparação é por
+  // CONTAGEM: se o banco já tem 1 lançamento com essa identidade e o arquivo
+  // traz 2, só o segundo entra (dois lançamentos idênticos no mesmo dia são
+  // legítimos). Assim reimportar o mesmo arquivo — ou importar uma versão
+  // atualizada da planilha — insere apenas os lançamentos novos.
+  // Observação/disponível ficam fora da chave de propósito, para que edições
+  // feitas só no app ou só na planilha não gerem duplicata.
+  // Retorna a quantidade efetivamente INSERIDA (não a lida do arquivo).
   public async insertLancamentosBatch(missaoId: string, lancamentos: Omit<LancamentoCB, 'id' | 'missao_id' | 'created_at'>[]): Promise<number> {
     if (lancamentos.length === 0) return 0;
     const missao = toUuid(missaoId);
-    const rows = lancamentos.map(l => ({
-      missao_id: missao,
-      membro_id: l.membro_id || null,
-      membro_nome_bruto: l.membro_nome_bruto || null,
-      data_recebimento: l.data_recebimento || null,
-      disponivel: l.disponivel || null,
-      valor_10: l.valor_10 ?? 0,
-      valor_5: l.valor_5 ?? 0,
-      observacao: l.observacao || null,
-      mensagem_enviada: l.mensagem_enviada ?? false,
-      data_ultimo_envio: l.data_ultimo_envio || null
-    }));
+
+    const chaveLanc = (membroId: any, nomeBruto: any, data: any, v10: any, v5: any): string => {
+      const quem = membroId ? `m:${membroId}` : `n:${String(nomeBruto ?? '').trim().toLowerCase()}`;
+      return `${quem}|${String(data ?? '').slice(0, 10)}|${Number(v10 || 0).toFixed(2)}|${Number(v5 || 0).toFixed(2)}`;
+    };
+
+    const existentes = await this.fetchAllRows(
+      'lancamentos_cb', 'id, membro_id, membro_nome_bruto, data_recebimento, valor_10, valor_5', missao
+    );
+    const contagem = new Map<string, number>();
+    for (const e of existentes) {
+      const k = chaveLanc(e.membro_id, e.membro_nome_bruto, e.data_recebimento, e.valor_10, e.valor_5);
+      contagem.set(k, (contagem.get(k) || 0) + 1);
+    }
+
+    const rows: any[] = [];
+    for (const l of lancamentos) {
+      const k = chaveLanc(l.membro_id, l.membro_nome_bruto, l.data_recebimento, l.valor_10, l.valor_5);
+      const jaTem = contagem.get(k) || 0;
+      if (jaTem > 0) { contagem.set(k, jaTem - 1); continue; } // já existe: pula
+      rows.push({
+        missao_id: missao,
+        membro_id: l.membro_id || null,
+        membro_nome_bruto: l.membro_nome_bruto || null,
+        data_recebimento: l.data_recebimento || null,
+        disponivel: l.disponivel || null,
+        valor_10: l.valor_10 ?? 0,
+        valor_5: l.valor_5 ?? 0,
+        observacao: l.observacao || null,
+        mensagem_enviada: l.mensagem_enviada ?? false,
+        data_ultimo_envio: l.data_ultimo_envio || null
+      });
+    }
+
     for (const lote of this.chunk(rows, 500)) {
       const { error } = await this.client.from('lancamentos_cb').insert(lote);
       if (error) throw error;
