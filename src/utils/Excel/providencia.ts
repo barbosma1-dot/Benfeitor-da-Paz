@@ -172,9 +172,9 @@ function parseDateCell(value: any): string | undefined {
   return undefined;
 }
 
-/** Condensa os issues de um erro Zod numa frase curta, pra caber num aviso
+/** Condensa os issues de uma validação numa frase curta, pra caber num aviso
  * de importação (a lista completa fica só no console, via `check.error`). */
-function resumirIssuesZod(error: import('zod').ZodError): string {
+function resumirIssuesZod(error: { issues: { path: string[]; message: string }[] }): string {
   return error.issues.map(i => `${i.path.join('.') || 'valor'} — ${i.message}`).join('; ');
 }
 
