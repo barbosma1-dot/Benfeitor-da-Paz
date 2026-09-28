@@ -856,6 +856,9 @@ export class SupabaseDB {
       const nomeKey = row.nome.trim().toLowerCase();
       if (!porNome.has(nomeKey)) porNome.set(nomeKey, row);
     });
+    // Ids já "consumidos" nesta importação: impede que dois membros de mesmo
+    // nome (mas IDs diferentes) sejam fundidos num único registro.
+    const usados = new Set<string>();
 
     const resultado: { nome: string; id: string; refExternoId?: string }[] = [];
     const now = new Date().toISOString();
@@ -864,11 +867,20 @@ export class SupabaseDB {
       if (!m.nome || !m.nome.trim()) continue;
       const refKey = normalizeRefId(m.ref_externo_id);
       const nomeKey = m.nome.trim().toLowerCase();
-      const existente = (refKey && porRef.get(refKey)) || porNome.get(nomeKey);
+      // Casa primeiro por ID. O fallback por nome só vale se o registro do banco
+      // NÃO tem ID próprio diferente e ainda não foi usado por outra linha do
+      // arquivo (homônimos com IDs distintos são pessoas distintas).
+      let existente = refKey ? porRef.get(refKey) : undefined;
+      if (!existente) {
+        const cand = porNome.get(nomeKey);
+        const candRef = cand ? normalizeRefId(cand.ref_externo_id) : null;
+        if (cand && !usados.has(cand.id) && (!refKey || !candRef)) existente = cand;
+      }
 
       const payload = { ...this.membroPayload(m), data_sincronizacao: now };
 
       if (existente) {
+        usados.add(existente.id);
         const { error } = await this.client.from('membros_obra').update(payload).eq('id', existente.id);
         if (error) throw error;
         resultado.push({ nome: m.nome.trim(), id: existente.id, refExternoId: m.ref_externo_id });
@@ -877,8 +889,9 @@ export class SupabaseDB {
           .insert([{ missao_id: missao, ...payload }]).select('id').single();
         if (error) throw error;
         resultado.push({ nome: m.nome.trim(), id: inserted.id, refExternoId: m.ref_externo_id });
-        if (refKey) porRef.set(refKey, { id: inserted.id });
-        porNome.set(nomeKey, { id: inserted.id });
+        usados.add(inserted.id);
+        if (refKey) porRef.set(refKey, { id: inserted.id, ref_externo_id: m.ref_externo_id });
+        if (!porNome.has(nomeKey)) porNome.set(nomeKey, { id: inserted.id, ref_externo_id: m.ref_externo_id });
       }
     }
     return resultado;
