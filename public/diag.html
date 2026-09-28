@@ -8,6 +8,7 @@ button{padding:10px 14px;margin:4px 4px 4px 0;font-size:14px}</style></head>
 <body>
 <h3>Diagnóstico do Benfeitor da Paz</h3>
 <button id="go">Rodar teste</button>
+<button id="ver">Verificar versão publicada</button>
 <button id="sw">Limpar Service Worker e cache</button>
 <pre id="out">Toque em "Rodar teste".</pre>
 <script>
@@ -48,6 +49,35 @@ document.getElementById('go').onclick = async () => {
   r = await timed('bootstrap', '/api/bootstrap', H, 90000);
   log(r.ok ? 'status ' + r.status + ' em ' + r.ms + 'ms, ' + Math.round(r.txt.length / 1024) + 'KB' + (r.status !== 200 ? '\n' + r.txt.slice(0, 300) : '') : r.err);
   log('FIM.');
+};
+document.getElementById('ver').onclick = async () => {
+  out.textContent = 'Verificando versão publicada...';
+  try {
+    let t = Date.now();
+    const h = await (await fetch('/', { cache: 'no-store' })).text();
+    log('index.html baixado em ' + (Date.now() - t) + 'ms');
+    const srcs = [...h.matchAll(/src="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+    const mods = [...h.matchAll(/href="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+    log('Scripts no HTML: ' + (srcs.concat(mods).join(', ') || 'nenhum'));
+    log('HTML contém @import de fontes no CSS? ver abaixo');
+    let all = '';
+    for (const u of srcs.concat(mods)) {
+      t = Date.now();
+      const r = await fetch(u, { cache: 'no-store' });
+      const txt = await r.text();
+      log(u + ': ' + Math.round(txt.length / 1024) + 'KB em ' + (Date.now() - t) + 'ms (status ' + r.status + ')');
+      all += txt;
+    }
+    log('Tem o painel de diagnóstico (versão nova do App)? ' + (all.includes('demorando mais que o normal') ? 'SIM' : 'NÃO - versão antiga'));
+    log('Supabase configurado no build (URL real)? ' + (all.includes('klbxjncbmncdfladuqes') ? 'SIM' : 'NÃO - build sem VITE_SUPABASE_URL'));
+    log('Usando URL placeholder? ' + (all.includes('placeholder-project') ? 'texto existe no código (normal)' : 'não'));
+    const css = [...h.matchAll(/href="(\/assets\/[^"]+\.css)"/g)].map((m) => m[1]);
+    for (const u of css) {
+      const c = await (await fetch(u, { cache: 'no-store' })).text();
+      log(u + ': ' + Math.round(c.length / 1024) + 'KB; @import do Google Fonts: ' + (c.includes('fonts.googleapis') ? 'AINDA TEM' : 'removido'));
+    }
+    log('FIM.');
+  } catch (e) { log('Erro: ' + e); }
 };
 document.getElementById('sw').onclick = async () => {
   try {
