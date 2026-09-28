@@ -2,7 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Validação dos dados de Grupos, Membros e Lançamento CB vindos do Excel.
+ * Validação dos dados de Grupos, Membros, Lançamento CB, Benfeitores e
+ * Lançamento Benfeitor vindos do Excel.
  *
  * Implementação própria e leve (sem dependência externa), com a mesma forma de
  * uso do Zod: `Schema.safeParse(valor)` devolve `{ success, ... }`. Foi feita
@@ -157,6 +158,58 @@ export const ImportLancamentoRowSchema = makeSchema<ImportLancamentoRowParsed>({
   observacao: 'string?',
   mensagem_enviada: 'boolean',
   data_ultimo_envio: 'string?'
+});
+
+export interface ImportBenfeitorRowParsed {
+  ref_externo_id?: string;
+  nome: string;
+  apelido?: string;
+  sexo?: string;
+  data_nascimento?: string;
+  cpf?: string;
+  telefone?: string;
+  email?: string;
+  endereco?: string;
+  centro_evangelizacao?: string;
+  data_entrada?: string;
+  data_saida?: string;
+  situacao: 'ativo' | 'inativo';
+}
+
+export const ImportBenfeitorRowSchema = makeSchema<ImportBenfeitorRowParsed>({
+  ref_externo_id: 'string?',
+  nome: 'stringNonEmpty',
+  apelido: 'string?',
+  sexo: 'string?',
+  data_nascimento: 'string?',
+  cpf: 'string?',
+  telefone: 'string?',
+  email: 'string?',
+  endereco: 'string?',
+  centro_evangelizacao: 'string?',
+  data_entrada: 'string?',
+  data_saida: 'string?',
+  situacao: 'situacao'
+}, { nome: 'Nome do benfeitor é obrigatório' });
+
+export interface ImportBenfeitoriaRowParsed {
+  benfeitor_ref_externo_id?: string;
+  benfeitor_nome_bruto?: string;
+  data?: string;
+  disponivel?: string;
+  valor: number;
+  observacao?: string;
+  confirmado_10: boolean;
+}
+
+export const ImportBenfeitoriaRowSchema = makeSchema<ImportBenfeitoriaRowParsed>({
+  benfeitor_ref_externo_id: 'string?',
+  benfeitor_nome_bruto: 'string?',
+  data: 'string?',
+  disponivel: 'string?',
+  valor: 'number',
+  observacao: 'string?',
+  confirmado_10: 'boolean'
 });
 
 // ============================================================================
