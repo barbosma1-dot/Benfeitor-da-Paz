@@ -47,6 +47,10 @@ export default function App() {
   const [userMissoes, setUserMissoes] = useState<any[]>([]);
   const [selectedMissaoId, setSelectedMissaoId] = useState<string>('');
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  // Etapa atual da inicialização — mostrada na tela de carregamento se demorar,
+  // para dar pra saber ONDE travou (sessão, servidor ou leitura dos dados).
+  const [authStage, setAuthStage] = useState<'sessao' | 'servidor' | 'dados'>('sessao');
+  const [slowLoading, setSlowLoading] = useState(false);
 
   // Estados de Dados do CRM
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -104,6 +108,30 @@ export default function App() {
     }
   };
 
+  // Trava geral contra tela de carregamento infinita: depois de 10s mostra o
+  // diagnóstico + botões de recuperação; depois de 40s desiste e cai na tela de
+  // login/erro, mesmo que alguma etapa acima nunca tenha respondido.
+  useEffect(() => {
+    if (!isCheckingAuth) { setSlowLoading(false); return; }
+    const slow = setTimeout(() => setSlowLoading(true), 10000);
+    const giveUp = setTimeout(() => {
+      setApiError((prev) => prev || `A inicialização travou na etapa "${authStage}". Toque em "Limpar cache e recarregar" e tente de novo.`);
+      setIsCheckingAuth(false);
+    }, 40000);
+    return () => { clearTimeout(slow); clearTimeout(giveUp); };
+  }, [isCheckingAuth]);
+
+  const limparCacheERecarregar = async () => {
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.();
+      await Promise.all((regs || []).map((r) => r.unregister()));
+      const keys = await caches?.keys?.();
+      await Promise.all((keys || []).map((k) => caches.delete(k)));
+    } catch (e) { console.error(e); }
+    sessionStorage.removeItem('sw-reloaded');
+    window.location.reload();
+  };
+
   // Gancho de Inicialização de Sessão
   useEffect(() => {
     const checkSession = async () => {
@@ -114,6 +142,7 @@ export default function App() {
         const timeout = new Promise<{ data: { session: null } }>((resolve) =>
           setTimeout(() => resolve({ data: { session: null } }), 8000)
         );
+        setAuthStage('sessao');
         const { data: { session } } = await Promise.race([
           supabase.auth.getSession(),
           timeout,
@@ -168,8 +197,12 @@ export default function App() {
     try {
       // Trava-de-segurança: se o backend (ou o Supabase, caso esteja pausado/lento)
       // não responder em 20s, cancela a chamada em vez de travar a tela para sempre.
+      setAuthStage('servidor');
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      // O timer só é limpo no `finally`, DEPOIS de ler o corpo da resposta: antes
+      // ele era limpo assim que os cabeçalhos chegavam, e um `res.json()` lento
+      // (payload grande em 4G) ficava sem limite de tempo, travando a tela.
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
 
       // ANTES: /api/auth + 9 tabelas + /api/stats = 11 chamadas HTTP, cada uma
       // reautenticando o usuário do zero (getUser + checagem de admin + consultas
@@ -180,9 +213,10 @@ export default function App() {
         headers: { 'Authorization': `Bearer ${token}` },
         signal: controller.signal,
       });
-      clearTimeout(timeoutId);
       if (res.ok) {
+        setAuthStage('dados');
         const data = await res.json();
+        clearTimeout(timeoutId);
         setUserRole(data.nivel_acesso);
         setUserMissoes(data.missoes || []);
 
@@ -210,6 +244,7 @@ export default function App() {
         }
         setIsAuthenticated(true);
       } else {
+        clearTimeout(timeoutId);
         const err = await res.json().catch(() => ({}));
         setApiError(err.error || 'Acesso negado ou erro ao obter perfil de usuário.');
         setIsAuthenticated(false);
@@ -674,6 +709,20 @@ export default function App() {
             <Logo className="w-full h-full animate-pulse" variant="onLight" />
           </div>
           <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando o Benfeitor da Paz...</h2>
+          {slowLoading && (
+            <div className="flex flex-col items-center gap-3 max-w-xs text-center">
+              <p className="text-xs text-gray-500">
+                Está demorando mais que o normal (etapa:{' '}
+                <b>{authStage === 'sessao' ? 'lendo sessão' : authStage === 'servidor' ? 'aguardando o servidor' : 'baixando os dados'}</b>).
+              </p>
+              <button onClick={() => window.location.reload()} className="px-4 py-2 rounded-xl bg-[#5D4037] text-white text-xs font-bold">
+                Recarregar
+              </button>
+              <button onClick={limparCacheERecarregar} className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 text-xs font-bold">
+                Limpar cache e recarregar
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
