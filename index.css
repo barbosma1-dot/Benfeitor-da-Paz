@@ -1,9 +1,45 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
+/* ============================================================
+   IDENTIDADE VISUAL — BENFEITOR DA PAZ
+   Paleta: marrom (#5D4037), dourado (#FBC02D), cinza (#9E9E9E), branco
+   As escalas "yellow" e "neutral" do Tailwind são sobrescritas
+   abaixo, então todas as classes já usadas no app (yellow-500,
+   neutral-900, etc.) passam a refletir a nova marca automaticamente,
+   sem precisar trocar classe por classe em cada componente.
+   ============================================================ */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", sans-serif;
+  --font-display: "Poppins", "Inter", sans-serif;
+
+  /* Dourado da marca — substitui a escala "yellow" padrão do Tailwind */
+  --color-yellow-50: #FFFBF0;
+  --color-yellow-100: #FEF3D6;
+  --color-yellow-200: #FCE4A6;
+  --color-yellow-300: #FBD874;
+  --color-yellow-400: #FBCB4E;
+  --color-yellow-500: #FBC02D;
+  --color-yellow-600: #E0A61C;
+  --color-yellow-700: #B7830F;
+  --color-yellow-800: #8C630B;
+  --color-yellow-900: #6B4A08;
+  --color-yellow-950: #3D2A03;
+
+  /* Marrom da marca — substitui a escala "neutral" padrão do Tailwind
+     (usada na sidebar, tela de login e superfícies escuras do app) */
+  --color-neutral-50:  #FAF6F3;
+  --color-neutral-100: #F1E8E1;
+  --color-neutral-200: #E0D0C4;
+  --color-neutral-400: #A9887A;
+  --color-neutral-700: #6B4A3D;
+  --color-neutral-800: #4A342B;
+  --color-neutral-900: #3B2A23;
+  --color-neutral-950: #2A1D17;
+
+  /* Cinza da marca (botões secundários tipo "Saber Mais") */
+  --color-brand-gray: #9E9E9E;
+  --color-brand-brown: #5D4037;
+  --color-brand-gold: #FBC02D;
 }
 
 /* Custom Scrollbars */
