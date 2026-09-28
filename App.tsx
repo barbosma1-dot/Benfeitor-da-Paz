@@ -1,28 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
   Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import Logo from './components/Logo.js';
 
 // Importar sub-componentes das views
-import DashboardView from './components/DashboardView.js';
-import BenfeitoresView from './components/BenfeitoresView.js';
-import NotificacoesView from './components/NotificacoesView.js';
-import MensagensView from './components/MensagensView.js';
-import MembrosView from './components/MembrosView.js';
-import AdminView from './components/AdminView.js';
+// Carregados sob demanda (code-splitting): cada view só é baixada quando o usuário
+// realmente clica na aba correspondente, em vez de tudo vir junto no carregamento
+// inicial. BenfeitoresView e MembrosView, por exemplo, arrastam a biblioteca "xlsx"
+// (exportação para Excel), que sozinha é pesada — antes ela baixava mesmo que o
+// usuário só quisesse ver o Dashboard.
+const DashboardView = React.lazy(() => import('./components/DashboardView.js'));
+const BenfeitoresView = React.lazy(() => import('./components/BenfeitoresView.js'));
+const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.js'));
+const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
+const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
+const AdminView = React.lazy(() => import('./components/AdminView.js'));
+const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
 
 // Importar tipos
 import { 
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, 
-  Oracao, MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, DashboardStats 
+  Oracao, MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, DashboardStats,
+  NivelAcesso
 } from './types.js';
 
-type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'admin';
+type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'providencia' | 'admin';
 
 export default function App() {
   
@@ -35,11 +43,16 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string>('');
-  const [userRole, setUserRole] = useState<'admin' | 'super_admin'>('admin');
+  const [userRole, setUserRole] = useState<NivelAcesso>('resp_missao');
   const [userMissoes, setUserMissoes] = useState<any[]>([]);
   const [selectedMissaoId, setSelectedMissaoId] = useState<string>('');
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [authCheckSlow, setAuthCheckSlow] = useState(false);
+  // Etapa atual da inicialização — mostrada na tela de carregamento se demorar,
+  // para dar pra saber ONDE travou (sessão, servidor ou leitura dos dados).
+  const [authStage, setAuthStage] = useState<'sessao' | 'servidor' | 'dados'>('sessao');
+  const [slowLoading, setSlowLoading] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [diag, setDiag] = useState<string[]>([]);
 
   // Estados de Dados do CRM
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -63,9 +76,18 @@ export default function App() {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showPwaInfo, setShowPwaInfo] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
-  const [showInstallBanner, setShowInstallBanner] = useState(true);
+  const [showInstallBanner, setShowInstallBanner] = useState(
+    () => localStorage.getItem('shalom_hide_install_banner') !== '1'
+  );
 
-  // Wrapper seguro de API com injeção de token e missão ativa
+  // Guarda a missão cujos dados já vieram junto com a chamada inicial a /api/bootstrap,
+  // para o useEffect de troca de missão não buscar os mesmos dados de novo logo em seguida.
+  const bootstrapMissaoLoadedRef = useRef<string | null>(null);
+
+  // Wrapper seguro de API com injeção de token e missão ativa.
+  // Tem um limite de tempo (20s): se o servidor travar ou demorar demais para
+  // responder, a chamada é cancelada e um erro claro é mostrado — em vez do app
+  // ficar girando/carregando para sempre sem nunca dar um retorno ao usuário.
   const apiFetch = async (url: string, options: RequestInit = {}) => {
     const token = sessionToken;
     const headers = {
@@ -73,8 +95,71 @@ export default function App() {
       'X-Missao-Id': selectedMissaoId || '',
       ...(options.headers || {})
     };
-    const res = await fetch(url, { ...options, headers });
-    return res;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(url, { ...options, headers, signal: controller.signal });
+      return res;
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        throw new Error('O servidor demorou demais para responder. Tente novamente em instantes.');
+      }
+      throw e;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+
+  // Trava geral contra tela de carregamento infinita: depois de 8s mostra o
+  // diagnóstico + botões de recuperação; depois de 40s desiste e cai na tela de
+  // login/erro, mesmo que alguma etapa acima nunca tenha respondido.
+  useEffect(() => {
+    if (!isCheckingAuth) { setSlowLoading(false); setElapsed(0); return; }
+    const tick = setInterval(() => setElapsed((e) => e + 1), 1000);
+    const slow = setTimeout(() => { setSlowLoading(true); rodarDiagnostico(); }, 8000);
+    const giveUp = setTimeout(() => {
+      setApiError((prev) => prev || `A inicialização travou na etapa "${authStage}". Toque em "Limpar cache e recarregar" e tente de novo.`);
+      setIsCheckingAuth(false);
+    }, 40000);
+    return () => { clearInterval(tick); clearTimeout(slow); clearTimeout(giveUp); };
+  }, [isCheckingAuth]);
+
+  // Testa, isoladamente e com tempo, cada peça da cadeia de inicialização, para
+  // mostrar na tela QUAL delas está lenta ou fora do ar (sem precisar de devtools).
+  const rodarDiagnostico = async () => {
+    const teste = async (nome: string, url: string, init: RequestInit = {}) => {
+      const t0 = performance.now();
+      const c = new AbortController();
+      const to = setTimeout(() => c.abort(), 8000);
+      try {
+        const r = await fetch(url, { ...init, signal: c.signal, cache: 'no-store' });
+        const ms = Math.round(performance.now() - t0);
+        setDiag((d) => [...d, `${nome}: HTTP ${r.status} em ${ms} ms`]);
+      } catch (e: any) {
+        const ms = Math.round(performance.now() - t0);
+        setDiag((d) => [...d, `${nome}: ${e?.name === 'AbortError' ? 'SEM RESPOSTA em 8s' : 'ERRO ' + (e?.message || '')} (${ms} ms)`]);
+      } finally { clearTimeout(to); }
+    };
+    setDiag([]);
+    const sbUrl = (import.meta as any).env?.VITE_SUPABASE_URL;
+    const sbKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
+    await Promise.all([
+      teste('Servidor do app (/api)', '/api/bootstrap'),
+      sbUrl
+        ? teste('Supabase (auth)', `${sbUrl}/auth/v1/health`, { headers: { apikey: sbKey || '' } })
+        : Promise.resolve(setDiag((d) => [...d, 'Supabase: VITE_SUPABASE_URL NÃO está definida no build'])),
+    ]);
+  };
+
+  const limparCacheERecarregar = async () => {
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.();
+      await Promise.all((regs || []).map((r) => r.unregister()));
+      const keys = await caches?.keys?.();
+      await Promise.all((keys || []).map((k) => caches.delete(k)));
+    } catch (e) { console.error(e); }
+    sessionStorage.removeItem('sw-reloaded');
+    window.location.reload();
   };
 
   // Gancho de Inicialização de Sessão
@@ -82,7 +167,16 @@ export default function App() {
     const checkSession = async () => {
       setIsCheckingAuth(true);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        // Trava-de-segurança: se getSession() travar (ex: lock preso no navegador),
+        // não deixa a tela girando para sempre — cai para a tela de login em 8s.
+        const timeout = new Promise<{ data: { session: null } }>((resolve) =>
+          setTimeout(() => resolve({ data: { session: null } }), 8000)
+        );
+        setAuthStage('sessao');
+        const { data: { session } } = await Promise.race([
+          supabase.auth.getSession(),
+          timeout,
+        ]);
         if (session) {
           setSessionToken(session.access_token);
           setUserEmail(session.user.email || '');
@@ -99,11 +193,6 @@ export default function App() {
 
     checkSession();
 
-    // Se a verificação inicial demorar demais (ex: projeto Supabase pausado,
-    // variáveis de ambiente ausentes no Cloudflare Pages), mostramos uma opção
-    // de recarregar em vez de deixar a pessoa presa na tela de carregamento.
-    const slowTimer = setTimeout(() => setAuthCheckSlow(true), 8000);
-
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session) {
         setSessionToken(session.access_token);
@@ -117,50 +206,86 @@ export default function App() {
 
     return () => {
       subscription.unsubscribe();
-      clearTimeout(slowTimer);
     };
   }, []);
 
+  // Aplica de uma vez só a resposta de /api/bootstrap nos estados do CRM.
+  const applyBootstrapPayload = (data: any) => {
+    setBenfeitores(data.benfeitores || []);
+    setTipos(data.tipos || []);
+    setBenfeitorias(data.benfeitorias || []);
+    setInteracoes(data.interacoes || []);
+    setOracoes(data.oracoes || []);
+    setMensagens(data.mensagens || []);
+    setMembros(data.membros || []);
+    setNotificacoes(data.notificacoes || []);
+    setEnvios(data.envios || []);
+    if (data.stats) setStats(data.stats);
+  };
+
   const verifyBackendAuth = async (token: string) => {
     try {
-      // Timeout de segurança: evita que a tela de carregamento fique presa
-      // indefinidamente caso o backend (Cloudflare Function) não responda.
+      // Trava-de-segurança: se o backend (ou o Supabase, caso esteja pausado/lento)
+      // não responder em 20s, cancela a chamada em vez de travar a tela para sempre.
+      setAuthStage('servidor');
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      // O timer só é limpo no `finally`, DEPOIS de ler o corpo da resposta: antes
+      // ele era limpo assim que os cabeçalhos chegavam, e um `res.json()` lento
+      // (payload grande em 4G) ficava sem limite de tempo, travando a tela.
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
 
-      const res = await fetch('/api/auth', {
+      // ANTES: /api/auth + 9 tabelas + /api/stats = 11 chamadas HTTP, cada uma
+      // reautenticando o usuário do zero (getUser + checagem de admin + consultas
+      // de regional/missão) e o dashboard recalculando estatísticas buscando 5
+      // tabelas inteiras de novo. AGORA: uma única chamada a /api/bootstrap faz a
+      // autenticação uma vez só e devolve login + todos os dados + estatísticas juntos.
+      const res = await fetch('/api/bootstrap', {
         headers: { 'Authorization': `Bearer ${token}` },
-        signal: controller.signal
+        signal: controller.signal,
       });
-      clearTimeout(timeoutId);
-
       if (res.ok) {
+        setAuthStage('dados');
         const data = await res.json();
+        clearTimeout(timeoutId);
         setUserRole(data.nivel_acesso);
         setUserMissoes(data.missoes || []);
-        
+
         const savedMissaoId = localStorage.getItem('shalom_selected_missao_id');
-        const isSavedValid = data.missoes.some((m: any) => m.id === savedMissaoId) || (data.nivel_acesso === 'super_admin' && savedMissaoId === 'all');
-        
-        if (savedMissaoId && isSavedValid) {
+        const canUseAll = data.nivel_acesso === 'super_admin' || data.nivel_acesso === 'coord_regional';
+        const isSavedValid = (data.missoes || []).some((m: any) => m.id === savedMissaoId) || (canUseAll && savedMissaoId === 'all');
+
+        if (savedMissaoId && isSavedValid && savedMissaoId !== data.missaoIdAtiva) {
+          // A missão salva pelo usuário é diferente da que o servidor usou como padrão.
+          // Só nesse caso (troca de missão salva) é preciso uma segunda chamada,
+          // já filtrada por ela — o useEffect de troca de missão cuida disso.
+          setLoadingData(false);
+          setLoadingStats(false);
           setSelectedMissaoId(savedMissaoId);
         } else {
-          const defaultMissao = data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes[0]?.id || '');
-          setSelectedMissaoId(defaultMissao);
-          localStorage.setItem('shalom_selected_missao_id', defaultMissao);
+          const finalMissaoId = data.missaoIdAtiva || (data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes?.[0]?.id || ''));
+          localStorage.setItem('shalom_selected_missao_id', finalMissaoId);
+          applyBootstrapPayload(data);
+          setLoadingData(false);
+          setLoadingStats(false);
+          // Esses dados já foram carregados agora — evita que o useEffect abaixo
+          // dispare uma segunda busca idêntica assim que selectedMissaoId for definido.
+          bootstrapMissaoLoadedRef.current = finalMissaoId;
+          setSelectedMissaoId(finalMissaoId);
         }
         setIsAuthenticated(true);
       } else {
+        clearTimeout(timeoutId);
         const err = await res.json().catch(() => ({}));
         setApiError(err.error || 'Acesso negado ou erro ao obter perfil de usuário.');
         setIsAuthenticated(false);
       }
     } catch (e: any) {
       console.error('Erro ao verificar backend auth:', e);
-      const msg = e?.name === 'AbortError'
-        ? 'Tempo esgotado ao conectar com o servidor. Verifique sua conexão e tente novamente.'
-        : (e.message || 'Erro de rede ao conectar com o gateway de API.');
-      setApiError(msg);
+      if (e?.name === 'AbortError') {
+        setApiError('O servidor demorou demais para responder. Verifique se o projeto Supabase não está pausado (Settings > General no painel do Supabase) e tente novamente.');
+      } else {
+        setApiError(e.message || 'Erro de rede ao conectar com o gateway de API.');
+      }
       setIsAuthenticated(false);
     } finally {
       setIsCheckingAuth(false);
@@ -187,7 +312,7 @@ export default function App() {
     await supabase.auth.signOut().catch(() => {});
     setSessionToken(null);
     setUserEmail('');
-    setUserRole('admin');
+    setUserRole('resp_missao');
     setUserMissoes([]);
     setSelectedMissaoId('');
     setIsAuthenticated(false);
@@ -244,66 +369,30 @@ export default function App() {
     }
   };
 
-  // Carregar todos os dados ao iniciar
+  // Carregar todos os dados ao iniciar (ou ao trocar de missão).
+  // ANTES: 9 chamadas HTTP separadas (uma por tabela), cada uma reautenticando o
+  // usuário do zero no servidor. AGORA: uma única chamada a /api/bootstrap, que já
+  // busca as 9 tabelas em paralelo no servidor depois de autenticar uma vez só.
   const loadAllData = async () => {
     setLoadingData(true);
+    setLoadingStats(true);
     setApiError(null);
     try {
-      const endpoints = [
-        '/api/benfeitores',
-        '/api/tipos',
-        '/api/benfeitorias',
-        '/api/interacoes',
-        '/api/oracoes',
-        '/api/mensagens',
-        '/api/membros',
-        '/api/notificacoes',
-        '/api/envios'
-      ];
-
-      const fetches = endpoints.map(async (url) => {
-        const res = await apiFetch(url);
-        const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
-        if (!res.ok) {
-          throw new Error(data.error || `Erro de servidor: ${res.status}`);
-        }
-        if (data && data.error) {
-          throw new Error(data.error);
-        }
-        return data;
-      });
-
-      const results = await Promise.allSettled(fetches);
-
-      let hasError = false;
-      let errorMsg = '';
-
-      results.forEach((res) => {
-        if (res.status === 'rejected') {
-          hasError = true;
-          errorMsg = res.reason?.message || 'Falha de conexão com as APIs de banco de dados.';
-        }
-      });
-
-      if (hasError) {
-        setApiError(errorMsg);
-        return;
+      const res = await apiFetch('/api/bootstrap');
+      const data = await res.json().catch(() => ({ error: 'Erro ao processar resposta JSON da API.' }));
+      if (!res.ok) {
+        throw new Error(data.error || `Erro de servidor: ${res.status}`);
       }
-
-      if (results[0].status === 'fulfilled') setBenfeitores(results[0].value);
-      if (results[1].status === 'fulfilled') setTipos(results[1].value);
-      if (results[2].status === 'fulfilled') setBenfeitorias(results[2].value);
-      if (results[3].status === 'fulfilled') setInteracoes(results[3].value);
-      if (results[4].status === 'fulfilled') setOracoes(results[4].value);
-      if (results[5].status === 'fulfilled') setMensagens(results[5].value);
-      if (results[6].status === 'fulfilled') setMembros(results[6].value);
-      if (results[7].status === 'fulfilled') setNotificacoes(results[7].value);
-      if (results[8].status === 'fulfilled') setEnvios(results[8].value);
+      if (data && data.error) {
+        throw new Error(data.error);
+      }
+      applyBootstrapPayload(data);
     } catch (e: any) {
       console.error('Erro ao buscar dados da API:', e);
       setApiError(e.message || 'Erro de rede ou permissão ao carregar os dados.');
     } finally {
       setLoadingData(false);
+      setLoadingStats(false);
     }
   };
 
@@ -332,15 +421,20 @@ export default function App() {
 
   useEffect(() => {
     if (isAuthenticated && selectedMissaoId) {
+      if (bootstrapMissaoLoadedRef.current === selectedMissaoId) {
+        // Esses dados já vieram junto com a chamada inicial a /api/bootstrap —
+        // evita disparar uma segunda busca idêntica logo em seguida.
+        bootstrapMissaoLoadedRef.current = null;
+        return;
+      }
       loadAllData();
-      loadStats();
     }
   }, [isAuthenticated, selectedMissaoId]);
 
-  // Atalho para forçar recarga de tudo
+  // Atalho para forçar recarga de tudo (dados + estatísticas já vêm juntos)
   const handleFullSync = async () => {
     setApiError(null);
-    await Promise.all([loadAllData(), loadStats()]);
+    await loadAllData();
   };
 
   // Redirecionamento inteligente entre views
@@ -430,6 +524,23 @@ export default function App() {
     } catch (e) {
       console.error(e);
       alert('Erro ao lançar benfeitoria.');
+    }
+  };
+
+  const handleUpdateBenfeitoria = async (id: string, updates: any) => {
+    try {
+      const res = await apiFetch(`/api/benfeitorias/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      if (res.ok) {
+        const atualizada = await res.json();
+        setBenfeitorias(prev => prev.map(d => d.id === id ? atualizada : d));
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao atualizar benfeitoria.');
     }
   };
 
@@ -616,26 +727,38 @@ export default function App() {
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
-    ...(userRole === 'super_admin' || userRole === 'admin' ? [{ id: 'admin', label: 'Painel de Administração', icon: Shield }] : [])
+    { id: 'providencia', label: 'Central de Sincronização', icon: Database },
+    { id: 'admin', label: 'Painel de Administração', icon: Shield }
   ];
 
   if (isCheckingAuth) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-[#FDFBF7] font-sans px-4">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <Sparkle className="w-12 h-12 text-yellow-500 animate-spin" />
-          <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando CRM...</h2>
-          {authCheckSlow && (
-            <div className="mt-2 max-w-sm space-y-3">
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Isso está demorando mais que o normal. Pode ser uma instabilidade de rede ou uma configuração
-                pendente (Supabase/Cloudflare). Você pode tentar recarregar a página.
+      <div className="flex flex-col items-center justify-center min-h-screen bg-[#FDFBF7] font-sans">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-16 h-16 p-2">
+            <Logo className="w-full h-full animate-pulse" variant="onLight" />
+          </div>
+          <h2 className="text-sm font-semibold text-gray-700">Verificando credenciais e carregando o Benfeitor da Paz...</h2>
+          <p className="text-[11px] text-gray-400">{elapsed}s</p>
+          {slowLoading && (
+            <div className="flex flex-col items-center gap-3 max-w-xs text-center">
+              <p className="text-xs text-gray-500">
+                Está demorando mais que o normal (etapa:{' '}
+                <b>{authStage === 'sessao' ? 'lendo sessão' : authStage === 'servidor' ? 'aguardando o servidor' : 'baixando os dados'}</b>).
               </p>
-              <button
-                onClick={() => window.location.reload()}
-                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-lg cursor-pointer transition-all shadow-sm"
-              >
-                Recarregar Página
+              <div className="w-full text-left text-[11px] text-gray-600 bg-white border border-gray-200 rounded-lg p-2 space-y-1">
+                <p className="font-bold">Diagnóstico:</p>
+                {diag.length === 0 && <p>testando conexões…</p>}
+                {diag.map((l, i) => <p key={i}>{l}</p>)}
+              </div>
+              <button onClick={() => window.location.reload()} className="px-4 py-2 rounded-xl bg-[#5D4037] text-white text-xs font-bold">
+                Recarregar
+              </button>
+              <button onClick={limparCacheERecarregar} className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 text-xs font-bold">
+                Limpar cache e recarregar
+              </button>
+              <button onClick={() => setIsCheckingAuth(false)} className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 text-xs font-bold">
+                Abrir mesmo assim
               </button>
             </div>
           )}
@@ -650,10 +773,10 @@ export default function App() {
         <div className="w-full max-w-md bg-white border border-gray-100 rounded-3xl p-8 shadow-xl text-center space-y-6">
           {/* Logo */}
           <div className="flex flex-col items-center gap-2">
-            <div className="w-16 h-16 rounded-2xl bg-yellow-500 flex items-center justify-center text-white font-bold shadow-lg shadow-yellow-500/20">
-              <Sparkle className="w-8 h-8 text-neutral-950 animate-spin-slow" />
+            <div className="w-16 h-16 rounded-2xl bg-white border-2 border-yellow-500 flex items-center justify-center shadow-lg shadow-yellow-500/20 p-3">
+              <Logo className="w-full h-full" variant="onLight" />
             </div>
-            <h1 className="text-xl font-extrabold text-gray-900 tracking-tight font-sans mt-3">Shalom CRM</h1>
+            <h1 className="text-xl font-extrabold text-neutral-900 tracking-tight font-display mt-3">Benfeitor da Paz</h1>
             <p className="text-xs text-yellow-600 font-bold tracking-widest uppercase font-sans">Portal de Benfeitores</p>
           </div>
 
@@ -697,14 +820,40 @@ export default function App() {
         
         {/* Logo / Nome da Comunidade */}
         <div className="p-6 border-b border-neutral-800 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-yellow-500 flex items-center justify-center text-white font-bold shadow-md shadow-yellow-500/10">
-            <Sparkle className="w-5 h-5 text-neutral-950 animate-spin-slow" />
+          <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center shadow-md shadow-yellow-500/10 p-1.5 flex-shrink-0">
+            <Logo className="w-full h-full" variant="onLight" />
           </div>
           <div>
-            <h1 className="text-sm font-extrabold tracking-wider text-white uppercase font-sans">Shalom CRM</h1>
+            <h1 className="text-sm font-extrabold tracking-wider text-white uppercase font-display">Benfeitor da Paz</h1>
             <p className="text-[10px] text-yellow-500 font-bold tracking-widest uppercase font-sans">Benfeitores</p>
           </div>
         </div>
+
+        {/* Seletor Multi-tenant de Missões */}
+        {(userMissoes.length > 0 || userRole === 'super_admin') ? (
+          <div className="px-4 pt-4">
+            <div className="flex items-center gap-1.5 bg-neutral-800/60 border border-neutral-700/60 py-2 px-3 rounded-xl">
+              <Building2 className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
+              <select
+                value={selectedMissaoId}
+                onChange={(e) => {
+                  setSelectedMissaoId(e.target.value);
+                  localStorage.setItem('shalom_selected_missao_id', e.target.value);
+                }}
+                className="w-full bg-transparent border-none text-xs font-bold text-neutral-100 focus:outline-hidden cursor-pointer"
+              >
+                {(userRole === 'super_admin' || userRole === 'coord_regional') && (
+                  <option value="all" className="text-neutral-900">
+                    {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
+                  </option>
+                )}
+                {userMissoes.map(m => (
+                  <option key={m.id} value={m.id} className="text-neutral-900">{m.nome} ({m.estado})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
 
         {/* Links de Navegação */}
         <nav className="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto">
@@ -775,7 +924,7 @@ export default function App() {
               <h4 className="text-xs font-bold text-neutral-200 font-sans truncate" title={userEmail}>{userEmail || 'Secretaria'}</h4>
               <p className="text-[10px] text-emerald-500 font-medium flex items-center gap-1 font-sans">
                 <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-                {userRole === 'super_admin' ? 'Super Admin' : 'Admin'}
+                {userRole === 'super_admin' ? 'Super Admin' : userRole === 'coord_regional' ? 'Coord. Regional' : 'Resp. Missão'}
               </p>
             </div>
           </div>
@@ -793,36 +942,34 @@ export default function App() {
 
       {/* PAINEL DE CONTEÚDO PRINCIPAL */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        
-        {/* Banner de Incentivo à Instalação PWA */}
+
+        {/* Aviso de instalação: discreto, com a logo da marca, alinhado e com
+            padding correto. Só aparece 1x por sessão e some sozinho — o
+            convite para instalar continua sempre disponível nos botões
+            "Instalar no Computador" / "Como Instalar" do menu lateral. */}
         {!isStandalone && showInstallBanner && (
-          <div className="bg-gradient-to-r from-yellow-500 via-amber-500 to-yellow-600 text-neutral-950 px-6 py-2.5 flex items-center justify-between flex-shrink-0 shadow-md">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-neutral-950 animate-pulse" />
-              <span className="text-[11px] md:text-xs font-extrabold tracking-tight">
-                Aproveite a experiência completa! Instale o Shalom CRM como aplicativo no seu Computador para acesso instantâneo e alta performance.
+          <div className="flex items-center justify-between gap-3 flex-shrink-0 bg-[#FDF6EC] border-b border-[#5D4037]/15 px-4 py-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Logo className="w-5 h-5 flex-shrink-0" variant="onLight" />
+              <span className="text-[12px] leading-none text-[#5D4037]/80 font-medium truncate">
+                Instale o app pelo menu lateral para abrir mais rápido.
               </span>
             </div>
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={handleInstallApp}
-                className="px-3 py-1 bg-neutral-950 text-yellow-400 hover:bg-neutral-900 active:scale-95 transition-all rounded-lg text-[10px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <Monitor className="w-3 h-3" /> Instalar Agora
-              </button>
-              <button 
-                onClick={() => setShowInstallBanner(false)}
-                className="p-1 hover:bg-black/10 rounded-full text-neutral-950/70 hover:text-neutral-950 transition-colors cursor-pointer"
-                title="Fechar aviso"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              onClick={() => {
+                localStorage.setItem('shalom_hide_install_banner', '1');
+                setShowInstallBanner(false);
+              }}
+              className="p-1 -m-1 hover:bg-[#5D4037]/10 rounded-full text-[#5D4037]/50 hover:text-[#5D4037] transition-colors cursor-pointer flex-shrink-0 flex items-center justify-center"
+              title="Fechar aviso"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
         
         {/* BARRA SUPERIOR MOBILE & HEADER GERAL */}
-        <header className="bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between flex-shrink-0 z-10 relative">
+        <header className="bg-white border-b border-gray-100 px-6 py-3 flex items-center justify-between flex-shrink-0 z-10 relative">
           
           <div className="flex items-center gap-3">
             {/* Botão Hambúrguer Mobile */}
@@ -833,52 +980,14 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Título Dinâmico do Header */}
-            <div>
-              <h2 className="text-xs uppercase tracking-wider text-gray-400 font-bold font-sans">Comunidade Shalom</h2>
-              <h1 className="text-base font-extrabold text-gray-900 tracking-tight font-sans">
-                {activeTab === 'dashboard' && 'Painel Consolidado de Fidelidade'}
-                {activeTab === 'benfeitores' && 'Cadastro & Atendimento de Benfeitores'}
-                {activeTab === 'notificacoes' && 'Alertas de Envio & Aniversariantes'}
-                {activeTab === 'mensagens' && 'Gabaritos de Mensagens e Templates'}
-                {activeTab === 'membros' && 'Partilha Formativa com Membros da Obra'}
-                {activeTab === 'admin' && 'Painel de Administração de Regionais e Missões'}
-                {activeTab === 'schema' && 'Banco de Dados Supabase (PostgreSQL)'}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Seletor Multi-tenant de Missões */}
-            {(userMissoes.length > 0 || userRole === 'super_admin') ? (
-              <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-150 py-1.5 px-3 rounded-xl">
-                <Building2 className="w-3.5 h-3.5 text-yellow-600" />
-                <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide hidden md:inline">Missão:</span>
-                <select
-                  value={selectedMissaoId}
-                  onChange={(e) => {
-                    setSelectedMissaoId(e.target.value);
-                    localStorage.setItem('shalom_selected_missao_id', e.target.value);
-                  }}
-                  className="bg-transparent border-none text-xs font-bold text-gray-800 focus:outline-hidden cursor-pointer pr-1"
-                >
-                  {userRole === 'super_admin' && (
-                    <option value="all">Todas as Missões (Consolidado)</option>
-                  )}
-                  {userMissoes.map(m => (
-                    <option key={m.id} value={m.id}>{m.nome} ({m.estado})</option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-
-            {/* Indicador de Status Geral */}
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-yellow-50 border border-yellow-100 rounded-lg text-yellow-800 text-[10px] font-semibold">
-              <span className="w-1.5 h-1.5 bg-yellow-500 rounded-full"></span>
-              Workspace Shalom Ativo
+            {/* Logo + Nome, linha única e fina */}
+            <div className="flex items-center gap-2">
+              <Logo className="w-5 h-5 flex-shrink-0" variant="onLight" />
+              <span className="text-sm font-semibold text-gray-800 tracking-tight font-sans">Benfeitor da Paz</span>
             </div>
           </div>
         </header>
+
 
         {/* CONTAINER DINÂMICO PARA COMPONENTES */}
         <main className="flex-1 overflow-y-auto p-6 bg-[#FAF8F5]">
@@ -890,7 +999,7 @@ export default function App() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-neutral-900 font-sans">Conexão Pendente com o Banco de Dados</h2>
-                  <p className="text-xs text-neutral-600 font-sans">O Shalom CRM necessita de configuração para funcionar em produção.</p>
+                  <p className="text-xs text-neutral-600 font-sans">O Benfeitor da Paz necessita de configuração para funcionar em produção.</p>
                 </div>
               </div>
               
@@ -976,6 +1085,11 @@ export default function App() {
                 transition={{ duration: 0.15 }}
                 className="h-full"
               >
+                <React.Suspense fallback={
+                  <div className="flex items-center justify-center h-64 text-gray-400 text-sm font-semibold">
+                    Carregando...
+                  </div>
+                }>
                 {activeTab === 'dashboard' && (
                   <DashboardView 
                     stats={stats} 
@@ -1000,6 +1114,7 @@ export default function App() {
                     onUpdateBenfeitor={handleUpdateBenfeitor}
                     onDeleteBenfeitor={handleDeleteBenfeitor}
                     onAddBenfeitoria={handleAddBenfeitoria}
+                    onUpdateBenfeitoria={handleUpdateBenfeitoria}
                     onDeleteBenfeitoria={handleDeleteBenfeitoria}
                     onAddInteracao={handleAddInteracao}
                     onAddOracao={handleAddOracao}
@@ -1039,6 +1154,13 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'providencia' && (
+                  <ProvidenciaSyncView
+                    token={sessionToken || ''}
+                    selectedMissaoId={selectedMissaoId}
+                  />
+                )}
+
                 {activeTab === 'admin' && (
                   <AdminView 
                     token={sessionToken} 
@@ -1047,6 +1169,7 @@ export default function App() {
                     userRole={userRole}
                   />
                 )}
+                </React.Suspense>
               </motion.div>
             </AnimatePresence>
           )}
@@ -1074,13 +1197,41 @@ export default function App() {
             >
               <div className="flex items-center justify-between pb-5 border-b border-neutral-800 mb-4">
                 <div className="flex items-center gap-2">
-                  <Sparkle className="w-5 h-5 text-yellow-500 animate-spin-slow" />
-                  <span className="text-sm font-extrabold text-white">Shalom CRM</span>
+                  <div className="w-6 h-6 bg-white rounded-lg p-1 flex-shrink-0">
+                    <Logo className="w-full h-full" variant="onLight" />
+                  </div>
+                  <span className="text-sm font-extrabold text-white font-display">Benfeitor da Paz</span>
                 </div>
                 <button onClick={() => setIsMobileMenuOpen(false)} className="text-gray-400 hover:text-white">
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {/* Seletor Multi-tenant de Missões */}
+              {(userMissoes.length > 0 || userRole === 'super_admin') ? (
+                <div className="mb-4">
+                  <div className="flex items-center gap-1.5 bg-neutral-800/60 border border-neutral-700/60 py-2 px-3 rounded-xl">
+                    <Building2 className="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
+                    <select
+                      value={selectedMissaoId}
+                      onChange={(e) => {
+                        setSelectedMissaoId(e.target.value);
+                        localStorage.setItem('shalom_selected_missao_id', e.target.value);
+                      }}
+                      className="w-full bg-transparent border-none text-xs font-bold text-neutral-100 focus:outline-hidden cursor-pointer"
+                    >
+                      {(userRole === 'super_admin' || userRole === 'coord_regional') && (
+                        <option value="all" className="text-neutral-900">
+                          {userRole === 'super_admin' ? 'Todas as Missões (Consolidado)' : 'Todas as Missões da Regional (Consolidado)'}
+                        </option>
+                      )}
+                      {userMissoes.map(m => (
+                        <option key={m.id} value={m.id} className="text-neutral-900">{m.nome} ({m.estado})</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
 
               <nav className="flex-1 space-y-1">
                 {sidebarLinks.map(link => {
@@ -1243,7 +1394,7 @@ export default function App() {
                       <h4 className="text-xs font-bold text-gray-900 font-sans">No Computador (Chrome/Edge)</h4>
                       <p className="text-[11px] text-gray-600 leading-relaxed font-sans">
                         1. Clique no ícone de instalação <span className="font-bold text-neutral-900">⊕</span> na barra de endereços (ao lado da estrela de favoritos).<br />
-                        2. <span className="font-semibold text-neutral-900">Caso o ícone não apareça</span>: clique nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito, vá em <span className="font-bold text-neutral-900">Salvar e compartilhar</span> e selecione <span className="font-semibold text-neutral-900">Instalar aplicativo...</span> (ou <span className="font-semibold text-neutral-900">Instalar Shalom CRM</span>).
+                        2. <span className="font-semibold text-neutral-900">Caso o ícone não apareça</span>: clique nos <span className="font-bold text-neutral-900">três pontinhos ⋮</span> no canto superior direito, vá em <span className="font-bold text-neutral-900">Salvar e compartilhar</span> e selecione <span className="font-semibold text-neutral-900">Instalar aplicativo...</span> (ou <span className="font-semibold text-neutral-900">Instalar Benfeitor da Paz</span>).
                       </p>
                     </div>
                   </div>
