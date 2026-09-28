@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2,
-  Users, ListChecks, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target
+  Users, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target
 } from 'lucide-react';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
@@ -19,7 +19,7 @@ interface ProvidenciaSyncViewProps {
 }
 
 type Etapa = 'ocioso' | 'lendo' | 'enviando' | 'concluido' | 'erro';
-type SubTab = 'sincronizacao' | 'grupos' | 'lancamentos' | 'metas';
+type SubTab = 'sincronizacao' | 'grupos' | 'metas';
 
 // ============================================================================
 // Componente principal — abas: Sincronização / Grupos / Lançamentos CB
@@ -42,7 +42,6 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
   const subTabs: { id: SubTab; label: string; icon: any }[] = [
     { id: 'sincronizacao', label: 'Sincronização', icon: FileSpreadsheet },
     { id: 'grupos', label: 'Grupos', icon: Users },
-    { id: 'lancamentos', label: 'Lançamentos CB', icon: ListChecks },
     { id: 'metas', label: 'Metas', icon: Target }
   ];
 
@@ -50,7 +49,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
     <div className="max-w-5xl mx-auto p-4 md:p-8 space-y-6">
       <div>
         <h1 className="text-xl font-bold text-gray-800">Central de Sincronização</h1>
-        <p className="text-sm text-gray-500 mt-1">Importe/exporte a Planilha da Providência (.xlsx) ou gerencie Grupos e Lançamentos CB manualmente.</p>
+        <p className="text-sm text-gray-500 mt-1">Importe/exporte a Planilha da Providência (.xlsx) ou gerencie Grupos e Metas manualmente. Os Lançamentos agora têm menu próprio.</p>
       </div>
 
       <div className="flex gap-1 border-b border-gray-200">
@@ -73,7 +72,6 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
 
       {subTab === 'sincronizacao' && <SincronizacaoTab apiFetch={apiFetch} />}
       {subTab === 'grupos' && <GruposTab apiFetch={apiFetch} />}
-      {subTab === 'lancamentos' && <LancamentosTab apiFetch={apiFetch} />}
       {subTab === 'metas' && <MetasTab apiFetch={apiFetch} />}
     </div>
   );
@@ -539,7 +537,7 @@ const LANCAMENTO_VAZIO = {
   valor_10: '', valor_5: '', observacao: '', mensagem_enviada: false, data_ultimo_envio: ''
 };
 
-function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
+export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
   const [lancamentos, setLancamentos] = useState<LancamentoCB[]>([]);
   const [membros, setMembros] = useState<MembroObra[]>([]);
   const [carregando, setCarregando] = useState(false);
