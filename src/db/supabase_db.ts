@@ -756,17 +756,43 @@ export class SupabaseDB {
     return data;
   }
 
+  // --- Helpers de gravação em lote -----------------------------------------
+  // O Cloudflare Workers limita quantas chamadas (subrequests) cada requisição
+  // pode fazer (50 no plano gratuito). Gravar linha a linha estourava esse
+  // limite ("Too many subrequests"). Por isso a importação lê tudo de uma vez,
+  // decide em memória o que é novo/atualizado e grava em blocos grandes.
+
+  private chunk<T>(arr: T[], size: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+    return out;
+  }
+
+  private async fetchAllRows(table: string, columns: string, missaoUuid: string): Promise<any[]> {
+    const out: any[] = [];
+    const pagina = 1000;
+    for (let from = 0; ; from += pagina) {
+      const { data, error } = await this.client.from(table).select(columns)
+        .eq('missao_id', missaoUuid).order('id').range(from, from + pagina - 1);
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < pagina) break;
+    }
+    return out;
+  }
+
   // Upsert em lote usado pela importação da Planilha da Providência.
   // Casa por (missao_id, nome) — sem match exato, cria um grupo novo.
   // Retorna um mapa nome (lowercase/trim) -> id, para a etapa de membros resolver grupo_id.
   public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[]): Promise<Map<string, string>> {
     const missao = toUuid(missaoId);
-    const { data: existentes, error: errExist } = await this.client
-      .from('grupos').select('id, nome').eq('missao_id', missao);
-    if (errExist) throw errExist;
+    const existentes = await this.fetchAllRows('grupos', 'id, nome', missao);
 
     const porNome = new Map<string, string>();
-    (existentes || []).forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
+    existentes.forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
+
+    const atualizar = new Map<string, any>(); // id -> linha
+    const inserir = new Map<string, any>();   // chave(nome) -> linha
 
     for (const g of grupos) {
       if (!g.nome || !g.nome.trim()) continue;
@@ -781,16 +807,25 @@ export class SupabaseDB {
         data_encerramento: g.data_encerramento || null,
         grupo_difusao: g.grupo_difusao ?? false
       };
-
       if (porNome.has(chave)) {
-        const { error } = await this.client.from('grupos').update(payload).eq('id', porNome.get(chave));
-        if (error) throw error;
+        const id = porNome.get(chave)!;
+        atualizar.set(id, { id, ...payload });
+      } else if (inserir.has(chave)) {
+        inserir.set(chave, { ...inserir.get(chave), ...payload });
       } else {
-        const { data: inserted, error } = await this.client.from('grupos').insert([payload]).select('id').single();
-        if (error) throw error;
-        porNome.set(chave, inserted.id);
+        inserir.set(chave, { id: crypto.randomUUID(), ...payload });
       }
     }
+
+    for (const lote of this.chunk(Array.from(atualizar.values()), 500)) {
+      const { error } = await this.client.from('grupos').upsert(lote, { onConflict: 'id' });
+      if (error) throw error;
+    }
+    for (const lote of this.chunk(Array.from(inserir.values()), 500)) {
+      const { error } = await this.client.from('grupos').insert(lote);
+      if (error) throw error;
+    }
+    for (const [chave, row] of inserir.entries()) porNome.set(chave, row.id);
     return porNome;
   }
 
@@ -839,20 +874,18 @@ export class SupabaseDB {
 
   // Upsert em lote usado pela importação. Casa por (missao_id, ref_externo_id)
   // quando houver ID na planilha; senão por (missao_id, nome exato).
+  // Faz poucas chamadas ao banco (ver nota em fetchAllRows).
   public async upsertMembrosBatch(missaoId: string, membros: Omit<MembroObra, 'id' | 'data_sincronizacao'>[]): Promise<{ nome: string; id: string; refExternoId?: string }[]> {
     const missao = toUuid(missaoId);
-    const { data: existentes, error: errExist } = await this.client
-      .from('membros_obra').select('id, nome, ref_externo_id').eq('missao_id', missao);
-    if (errExist) throw errExist;
+    const existentes = await this.fetchAllRows('membros_obra', '*', missao);
 
     const porRef = new Map<string, any>();
     const porNome = new Map<string, any>();
-    (existentes || []).forEach((row: any) => {
+    existentes.forEach((row: any) => {
       const refKey = normalizeRefId(row.ref_externo_id);
       if (refKey) porRef.set(refKey, row);
       // Nome não é chave única (há homônimos reais no cadastro) — mantém o
-      // primeiro cadastrado em caso de colisão, em vez de sobrescrever
-      // silenciosamente com o último.
+      // primeiro cadastrado em caso de colisão.
       const nomeKey = row.nome.trim().toLowerCase();
       if (!porNome.has(nomeKey)) porNome.set(nomeKey, row);
     });
@@ -860,13 +893,38 @@ export class SupabaseDB {
     // nome (mas IDs diferentes) sejam fundidos num único registro.
     const usados = new Set<string>();
 
+    const BOOLEANOS = [
+      'is_formador_comunitario', 'is_formador_assistente', 'is_formador_pessoal',
+      'is_pastor_grupo', 'is_nucleo_grupo', 'is_acompanhador_vocacional',
+      'is_vocacionado', 'grupo_difusao'
+    ];
+    const COLUNAS = [
+      'nome', 'ref_externo_id', 'telefone', 'email', 'cv', 'data_nascimento',
+      'data_entrada', 'data_saida', 'grupo_id', 'tipo_membro', 'centro_evangelizacao',
+      'situacao', ...BOOLEANOS
+    ];
+    // Linha completa (todas as colunas presentes) — necessário para gravar
+    // linhas diferentes no mesmo lote sem violar colunas NOT NULL.
+    const completa = (base: any, parcial: any) => {
+      const row: any = { ...base, ...parcial };
+      for (const c of COLUNAS) {
+        if (BOOLEANOS.includes(c)) row[c] = row[c] ?? false;
+        else if (row[c] === undefined) row[c] = null;
+      }
+      row.situacao = row.situacao || 'ativo';
+      return row;
+    };
+
     const resultado: { nome: string; id: string; refExternoId?: string }[] = [];
     const now = new Date().toISOString();
+    const atualizar = new Map<string, any>(); // id -> linha completa (preserva campos não vindos do arquivo)
+    const inserir: any[] = [];
 
     for (const m of membros) {
       if (!m.nome || !m.nome.trim()) continue;
       const refKey = normalizeRefId(m.ref_externo_id);
       const nomeKey = m.nome.trim().toLowerCase();
+
       // Casa primeiro por ID. O fallback por nome só vale se o registro do banco
       // NÃO tem ID próprio diferente e ainda não foi usado por outra linha do
       // arquivo (homônimos com IDs distintos são pessoas distintas).
@@ -877,22 +935,31 @@ export class SupabaseDB {
         if (cand && !usados.has(cand.id) && (!refKey || !candRef)) existente = cand;
       }
 
-      const payload = { ...this.membroPayload(m), data_sincronizacao: now };
+      const parcial = { ...this.membroPayload(m), data_sincronizacao: now };
 
       if (existente) {
         usados.add(existente.id);
-        const { error } = await this.client.from('membros_obra').update(payload).eq('id', existente.id);
-        if (error) throw error;
+        const base = atualizar.get(existente.id) || existente;
+        atualizar.set(existente.id, completa({ ...base, missao_id: missao }, parcial));
         resultado.push({ nome: m.nome.trim(), id: existente.id, refExternoId: m.ref_externo_id });
       } else {
-        const { data: inserted, error } = await this.client.from('membros_obra')
-          .insert([{ missao_id: missao, ...payload }]).select('id').single();
-        if (error) throw error;
-        resultado.push({ nome: m.nome.trim(), id: inserted.id, refExternoId: m.ref_externo_id });
-        usados.add(inserted.id);
-        if (refKey) porRef.set(refKey, { id: inserted.id, ref_externo_id: m.ref_externo_id });
-        if (!porNome.has(nomeKey)) porNome.set(nomeKey, { id: inserted.id, ref_externo_id: m.ref_externo_id });
+        const id = crypto.randomUUID();
+        const row = completa({ id, missao_id: missao }, parcial);
+        inserir.push(row);
+        usados.add(id);
+        resultado.push({ nome: m.nome.trim(), id, refExternoId: m.ref_externo_id });
+        if (refKey) porRef.set(refKey, { id, ref_externo_id: m.ref_externo_id });
+        if (!porNome.has(nomeKey)) porNome.set(nomeKey, { id, ref_externo_id: m.ref_externo_id });
       }
+    }
+
+    for (const lote of this.chunk(Array.from(atualizar.values()), 500)) {
+      const { error } = await this.client.from('membros_obra').upsert(lote, { onConflict: 'id' });
+      if (error) throw error;
+    }
+    for (const lote of this.chunk(inserir, 500)) {
+      const { error } = await this.client.from('membros_obra').insert(lote);
+      if (error) throw error;
     }
     return resultado;
   }
@@ -957,8 +1024,10 @@ export class SupabaseDB {
       mensagem_enviada: l.mensagem_enviada ?? false,
       data_ultimo_envio: l.data_ultimo_envio || null
     }));
-    const { error } = await this.client.from('lancamentos_cb').insert(rows);
-    if (error) throw error;
+    for (const lote of this.chunk(rows, 500)) {
+      const { error } = await this.client.from('lancamentos_cb').insert(lote);
+      if (error) throw error;
+    }
     return rows.length;
   }
 
