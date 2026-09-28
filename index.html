@@ -33,6 +33,53 @@
     <meta name="description" content="Benfeitor da Paz — CRM de Gestão de Benfeitores da Comunidade Shalom" />
   </head>
   <body>
+    <!-- DEBUG: só ativa com /?debug=1 . Mostra na tela o que está acontecendo no carregamento. -->
+    <script>
+    (function () {
+      try {
+        if (location.search.indexOf('debug=1') === -1) return;
+        var t0 = Date.now();
+        var box = document.createElement('pre');
+        box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:55%;overflow:auto;margin:0;padding:8px;background:#000;color:#0f0;font:11px/1.35 monospace;z-index:2147483647;white-space:pre-wrap;word-break:break-word';
+        var lines = [];
+        function log(m) {
+          lines.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + m);
+          if (lines.length > 60) lines.shift();
+          box.textContent = lines.join('\n');
+          box.scrollTop = box.scrollHeight;
+        }
+        document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(box); log('DOM pronto'); });
+        var n = parseInt(sessionStorage.getItem('dbg-loads') || '0', 10) + 1;
+        sessionStorage.setItem('dbg-loads', String(n));
+        log('carga da pagina numero ' + n + ' nesta aba (se subir sozinho = recarregando em loop)');
+        log('SW controlando: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'sim' : 'nao'));
+        var keys = Object.keys(localStorage).filter(function (k) { return k.indexOf('auth-token') > -1; });
+        log('sessao salva: ' + (keys.length ? 'sim' : 'nao'));
+        window.addEventListener('error', function (e) { log('ERRO: ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno); });
+        window.addEventListener('unhandledrejection', function (e) { log('PROMISE REJEITADA: ' + (e.reason && e.reason.message || e.reason)); });
+        window.addEventListener('load', function () { log('evento load disparou'); });
+        var origFetch = window.fetch;
+        window.fetch = function (input, init) {
+          var u = typeof input === 'string' ? input : (input && input.url) || '?';
+          var t = Date.now();
+          log('fetch >> ' + u.replace(location.origin, ''));
+          return origFetch.apply(this, arguments).then(function (r) {
+            log('fetch << ' + r.status + ' ' + u.replace(location.origin, '') + ' (' + (Date.now() - t) + 'ms)');
+            return r;
+          }, function (err) {
+            log('fetch XX ' + u.replace(location.origin, '') + ' ' + err);
+            throw err;
+          });
+        };
+        var seen = 0;
+        setInterval(function () {
+          var s = Math.round((Date.now() - t0) / 1000);
+          var root = document.getElementById('root');
+          log('tick ' + s + 's | root filhos: ' + (root ? root.children.length : 'sem root') + ' | texto: ' + (root ? (root.innerText || '').slice(0, 60).replace(/\n/g, ' ') : ''));
+        }, 3000);
+      } catch (e) {}
+    })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     
