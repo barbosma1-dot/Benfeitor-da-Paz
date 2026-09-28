@@ -1,6 +1,5 @@
 import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
 import { ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema, validarLote } from '../../src/schemas/schemas_providencia';
-import { GoogleGenAI } from '@google/genai';
 
 interface Env {
   SUPABASE_URL: string;
@@ -920,6 +919,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         );
       }
 
+      const { GoogleGenAI } = await import('@google/genai');
       const ai = new GoogleGenAI({ apiKey: geminiApiKey });
 
       const match = audio_base64.match(/^data:(audio\/\w+);base64,(.+)$/);
