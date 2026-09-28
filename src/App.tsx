@@ -251,6 +251,9 @@ export default function App() {
         const err = await res.json().catch(() => ({}));
         setApiError(err.error || 'Acesso negado ou erro ao obter perfil de usuário.');
         setIsAuthenticated(false);
+        // Acesso negado: encerra a sessão deste e-mail para poder entrar com outro.
+        // (a mensagem de erro continua na tela; limparSessaoLocal não apaga apiError)
+        supabase.auth.signOut().catch(() => {});
       }
     } catch (e: any) {
       console.error('Erro ao verificar backend auth:', e);
@@ -271,7 +274,9 @@ export default function App() {
       await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin
+          redirectTo: window.location.origin,
+          // Sempre mostra a lista de contas do Google, para poder trocar de e-mail.
+          queryParams: { prompt: 'select_account' }
         }
       });
     } catch (e) {
