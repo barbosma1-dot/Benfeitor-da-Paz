@@ -97,18 +97,24 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
 
     try {
       setEtapa('lendo');
-      setEtapaLabel('Lendo Grupos, Membros e Lançamentos do arquivo...');
+      setEtapaLabel('Lendo Grupos, Membros, Lançamentos e Benfeitores do arquivo...');
       const { payload, avisos } = await parseProvidenciaWorkbook(file);
       setAvisosLeitura(avisos);
 
-      if (payload.grupos.length === 0 && payload.membros.length === 0 && payload.lancamentos.length === 0) {
-        setErro('Nenhum dado foi encontrado nas abas "Cadastro de Grupos", "Cadastro de Membros" ou "Lançamento CB". Confira se este é o arquivo certo.');
+      if (
+        payload.grupos.length === 0 && payload.membros.length === 0 && payload.lancamentos.length === 0 &&
+        payload.benfeitores.length === 0 && payload.benfeitorias.length === 0
+      ) {
+        setErro('Nenhum dado foi encontrado nas abas "Cadastro de Grupos", "Cadastro de Membros", "Lançamento CB", "Cadastro dos Benfeitores" ou "Lançamento Benfeitor". Confira se este é o arquivo certo.');
         setEtapa('erro');
         return;
       }
 
       setEtapa('enviando');
-      setEtapaLabel(`Gravando ${payload.grupos.length} grupos, ${payload.membros.length} membros e ${payload.lancamentos.length} lançamentos...`);
+      setEtapaLabel(
+        `Gravando ${payload.grupos.length} grupos, ${payload.membros.length} membros, ${payload.lancamentos.length} lançamentos CB, ` +
+        `${payload.benfeitores.length} benfeitores e ${payload.benfeitorias.length} lançamentos de benfeitores...`
+      );
 
       const res = await apiFetch('/api/importar-providencia', {
         method: 'POST',
@@ -277,7 +283,9 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
             <div className="flex items-start gap-2 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg p-3">
               <CheckCircle2 className="w-4 h-4 mt-0.5 flex-shrink-0" />
               <span>
-                Importação concluída: {relatorio.grupos} grupos, {relatorio.membros} membros e {relatorio.lancamentos} lançamentos gravados.
+                Importação concluída: {relatorio.grupos} grupos e {relatorio.membros} membros atualizados; {relatorio.lancamentos} lançamentos CB novos;{' '}
+                {relatorio.benfeitores ?? 0} benfeitores atualizados; {relatorio.benfeitorias ?? 0} lançamentos de benfeitores novos
+                {(relatorio.benfeitorias_confirmadas ?? 0) > 0 && ` (mais ${relatorio.benfeitorias_confirmadas} confirmados como SIM 10%)`}.
               </span>
             </div>
 
