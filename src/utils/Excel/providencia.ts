@@ -178,6 +178,14 @@ function resumirIssuesZod(error: { issues: { path: string[]; message: string }[]
   return error.issues.map(i => `${i.path.join('.') || 'valor'} — ${i.message}`).join('; ');
 }
 
+/** Converte célula em texto. Telefones vêm do Excel como NÚMERO (ex.: 11966620440);
+ * o banco e o schema esperam texto. Sem isso a importação gera um aviso por telefone. */
+function parseTexto(value: any): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const s = typeof value === 'number' ? String(Math.trunc(value)) : String(value).trim();
+  return s || undefined;
+}
+
 function parseSimNao(value: any): boolean {
   return normalizeHeader(value) === 'SIM';
 }
@@ -322,8 +330,8 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
       nome: String(nome).trim(),
       cv: col(row, colMap, 'CV') || undefined,
       data_nascimento: parseDateCell(col(row, colMap, 'DATA DE NASCIMENTO')),
-      telefone: col(row, colMap, 'WHATSAPP\n(com ddd, sem traços)', 'WHATSAPP') || undefined,
-      email: col(row, colMap, 'EMAIL') || undefined,
+      telefone: parseTexto(col(row, colMap, 'WHATSAPP\n(com ddd, sem traços)', 'WHATSAPP')),
+      email: parseTexto(col(row, colMap, 'EMAIL')),
       data_entrada: parseDateCell(col(row, colMap, 'DATA DE ENTRADA')),
       grupo_nome: col(row, colMap, 'CÉLULA/ GRUPO', 'CÉLULA/GRUPO') || undefined,
       tipo_membro: col(row, colMap, 'TIPO DE MEMBRO') || undefined,
