@@ -170,7 +170,10 @@ export default function App() {
         setIsAuthenticated(true);
         await verifyBackendAuth(session.access_token);
       } else {
-        handleLogout();
+        // NÃO chamar handleLogout() aqui: ele chama supabase.auth.signOut(), que
+        // dispara este mesmo listener de novo (SIGNED_OUT) -> laço infinito que
+        // trava o navegador. Aqui só limpamos o estado local.
+        limparSessaoLocal();
       }
     });
 
@@ -277,9 +280,10 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
+  // Limpa só o estado local (não fala com o Supabase). Seguro de chamar de dentro
+  // do onAuthStateChange.
+  const limparSessaoLocal = () => {
     localStorage.removeItem('shalom_selected_missao_id');
-    await supabase.auth.signOut().catch(() => {});
     setSessionToken(null);
     setUserEmail('');
     setUserRole('resp_missao');
@@ -287,6 +291,12 @@ export default function App() {
     setSelectedMissaoId('');
     setIsAuthenticated(false);
     setIsCheckingAuth(false);
+  };
+
+  // Sair de verdade (botões "Sair"): limpa o estado e depois encerra no Supabase.
+  const handleLogout = async () => {
+    limparSessaoLocal();
+    await supabase.auth.signOut().catch(() => {});
   };
 
   useEffect(() => {
