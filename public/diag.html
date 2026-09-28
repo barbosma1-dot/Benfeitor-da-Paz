@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnóstico</title>
+<style>body{font-family:system-ui,sans-serif;margin:12px;font-size:14px}
+pre{background:#111;color:#0f0;padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-word}
+button{padding:10px 14px;margin:4px 4px 4px 0;font-size:14px}</style></head>
+<body>
+<h3>Diagnóstico do Benfeitor da Paz</h3>
+<button id="go">Rodar teste</button>
+<button id="sw">Limpar Service Worker e cache</button>
+<pre id="out">Toque em "Rodar teste".</pre>
+<script>
+const out = document.getElementById('out');
+const log = (s) => { out.textContent += '\n' + s; };
+function timed(label, url, opts, ms) {
+  const t = Date.now();
+  const c = new AbortController();
+  const timer = setTimeout(() => c.abort(), ms);
+  const tick = setInterval(() => { out.dataset.tick = label + ' ' + Math.round((Date.now() - t) / 1000) + 's'; document.title = out.dataset.tick; }, 1000);
+  return fetch(url, Object.assign({}, opts, { signal: c.signal }))
+    .then(async (r) => { const txt = await r.text(); return { ok: true, status: r.status, txt, ms: Date.now() - t }; })
+    .catch((e) => ({ ok: false, err: e.name === 'AbortError' ? 'SEM RESPOSTA em ' + (ms / 1000) + 's' : String(e), ms: Date.now() - t }))
+    .finally(() => { clearTimeout(timer); clearInterval(tick); });
+}
+document.getElementById('go').onclick = async () => {
+  out.textContent = 'Iniciando...';
+  const ctrl = navigator.serviceWorker && navigator.serviceWorker.controller ? 'SIM' : 'não';
+  log('Service Worker controlando a página: ' + ctrl);
+  const k = Object.keys(localStorage).find((k) => k.includes('auth-token'));
+  if (!k) { log('SEM SESSÃO salva neste navegador (faça login no app primeiro).'); }
+  let tk = null;
+  if (k) {
+    try {
+      tk = JSON.parse(localStorage[k]).access_token;
+      const p = JSON.parse(atob(tk.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      log('Sessão encontrada. Token expira em ' + Math.round(p.exp - Date.now() / 1000) + 's (negativo = expirado)');
+    } catch (e) { log('Sessão encontrada, mas não consegui ler: ' + e); }
+  }
+  let r = await timed('ping', '/api/ping', {}, 15000);
+  log('1) /api/ping: ' + (r.ok ? r.status + ' em ' + r.ms + 'ms' : r.err));
+  if (!tk) return;
+  const H = { headers: { Authorization: 'Bearer ' + tk } };
+  log('2) /api/diag (pode levar até 3 min, aguarde)...');
+  r = await timed('diag', '/api/diag', H, 200000);
+  log(r.ok ? 'status ' + r.status + ' em ' + r.ms + 'ms\n' + r.txt.slice(0, 2500) : r.err);
+  log('3) /api/bootstrap...');
+  r = await timed('bootstrap', '/api/bootstrap', H, 90000);
+  log(r.ok ? 'status ' + r.status + ' em ' + r.ms + 'ms, ' + Math.round(r.txt.length / 1024) + 'KB' + (r.status !== 200 ? '\n' + r.txt.slice(0, 300) : '') : r.err);
+  log('FIM.');
+};
+document.getElementById('sw').onclick = async () => {
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((x) => x.unregister()));
+    const keys = await caches.keys();
+    await Promise.all(keys.map((x) => caches.delete(x)));
+    out.textContent = 'Service Worker e cache removidos. Abra o app de novo.';
+  } catch (e) { out.textContent = 'Erro: ' + e; }
+};
+</script></body></html>
