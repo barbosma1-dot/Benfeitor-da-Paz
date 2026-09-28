@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
-  Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2
+  Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2, ListChecks
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Logo from './components/Logo.js';
@@ -19,6 +19,7 @@ const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.
 const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
 const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
+const LancamentosView = React.lazy(() => import('./components/LancamentosView.js'));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
@@ -30,7 +31,7 @@ import {
   NivelAcesso
 } from './types.js';
 
-type Tab = 'dashboard' | 'benfeitores' | 'notificacoes' | 'mensagens' | 'membros' | 'providencia' | 'admin';
+type Tab = 'dashboard' | 'benfeitores' | 'lancamentos' | 'notificacoes' | 'mensagens' | 'membros' | 'providencia' | 'admin';
 
 export default function App() {
   
@@ -231,8 +232,8 @@ export default function App() {
           // A missão salva pelo usuário é diferente da que o servidor usou como padrão.
           // Só nesse caso (troca de missão salva) é preciso uma segunda chamada,
           // já filtrada por ela — o useEffect de troca de missão cuida disso.
-          setLoadingData(false);
-          setLoadingStats(false);
+          // Mantém "carregando" ligado: o useEffect de troca de missão busca os dados
+          // agora, e desligar aqui fazia o painel mostrar "não foi possível carregar".
           setSelectedMissaoId(savedMissaoId);
         } else {
           const finalMissaoId = data.missaoIdAtiva || (data.nivel_acesso === 'super_admin' ? 'all' : (data.missoes?.[0]?.id || ''));
@@ -709,6 +710,7 @@ export default function App() {
   const sidebarLinks = [
     { id: 'dashboard', label: 'Painel de Métricas', icon: TrendingUp },
     { id: 'benfeitores', label: 'Benfeitores', icon: Users },
+    { id: 'lancamentos', label: 'Lançamentos', icon: ListChecks },
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
@@ -1094,6 +1096,18 @@ export default function App() {
                     onDeleteBenfeitoria={handleDeleteBenfeitoria}
                     onAddInteracao={handleAddInteracao}
                     onAddOracao={handleAddOracao}
+                  />
+                )}
+
+                {activeTab === 'lancamentos' && (
+                  <LancamentosView
+                    token={sessionToken || ''}
+                    selectedMissaoId={selectedMissaoId}
+                    benfeitores={benfeitores}
+                    tipos={tipos}
+                    benfeitorias={benfeitorias}
+                    onAddBenfeitoria={handleAddBenfeitoria}
+                    onDeleteBenfeitoria={handleDeleteBenfeitoria}
                   />
                 )}
 
