@@ -1060,6 +1060,241 @@ export class SupabaseDB {
     return rows.length;
   }
 
+  // === BENFEITORES / BENFEITORIAS (Planilha da Providência) ===
+
+  // Upsert em lote de benfeitores. Casa por (missao_id, ref_externo_id); o
+  // fallback por nome só vale para um registro do banco SEM ID próprio e ainda
+  // não usado nesta importação — homônimos com IDs diferentes são pessoas
+  // diferentes (a planilha tem 3 pares assim, ex.: "Paulo Leandro" 38 e 164).
+  // Faz poucas chamadas ao banco: 1 leitura + até 1 gravação por bloco de 500.
+  public async upsertBenfeitoresBatch(missaoId: string, benfeitores: any[]): Promise<{ nome: string; id: string; refExternoId?: string }[]> {
+    const missao = toUuid(missaoId);
+    const existentes = await this.fetchAllRows('benfeitores', '*', missao);
+    const chaveNome = (n: any) => String(n ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const porRef = new Map<string, any>();
+    const porNome = new Map<string, any>();
+    existentes.forEach((row: any) => {
+      const refKey = normalizeRefId(row.ref_externo_id);
+      if (refKey) porRef.set(refKey, row);
+      const nk = chaveNome(row.nome);
+      if (!porNome.has(nk)) porNome.set(nk, row);
+    });
+    const usados = new Set<string>();
+
+    const COLUNAS = [
+      'nome', 'ref_externo_id', 'apelido', 'sexo', 'cpf', 'telefone', 'email', 'endereco',
+      'data_nascimento', 'centro_evangelizacao', 'data_entrada', 'data_saida', 'status',
+      'foto_url', 'origem'
+    ];
+    const agora = new Date().toISOString();
+    // Linha completa (todas as colunas presentes) — necessário para gravar
+    // linhas diferentes no mesmo lote sem violar colunas NOT NULL.
+    const completa = (base: any, parcial: any) => {
+      const row: any = { ...base, ...parcial };
+      for (const c of COLUNAS) if (row[c] === undefined) row[c] = null;
+      row.status = row.status || 'ativo';
+      row.data_cadastro = row.data_cadastro || agora;
+      return row;
+    };
+
+    const resultado: { nome: string; id: string; refExternoId?: string }[] = [];
+    const atualizar = new Map<string, any>(); // id -> linha completa
+    const inserir: any[] = [];
+
+    for (const b of benfeitores) {
+      const nome = String(b.nome ?? '').replace(/\s+/g, ' ').trim();
+      if (!nome) continue;
+      const refKey = normalizeRefId(b.ref_externo_id);
+      const nk = chaveNome(nome);
+
+      let existente = refKey ? porRef.get(refKey) : undefined;
+      if (!existente) {
+        const cand = porNome.get(nk);
+        const candRef = cand ? normalizeRefId(cand.ref_externo_id) : null;
+        if (cand && !usados.has(cand.id) && (!refKey || !candRef)) existente = cand;
+      }
+
+      // Campo vazio na planilha NÃO apaga o que já existe no banco (ex.: foto).
+      // Exceção: situação/data de saída, que a planilha decide — quem voltou a
+      // "Ativo" perde a data de saída antiga.
+      const parcial: any = {};
+      const set = (k: string, v: any) => { if (v !== undefined && v !== null && v !== '') parcial[k] = v; };
+      set('nome', nome);
+      set('ref_externo_id', b.ref_externo_id);
+      set('apelido', b.apelido);
+      set('sexo', b.sexo);
+      set('cpf', b.cpf);
+      set('telefone', b.telefone);
+      set('email', b.email);
+      set('endereco', b.endereco);
+      set('data_nascimento', b.data_nascimento);
+      set('centro_evangelizacao', b.centro_evangelizacao);
+      set('data_entrada', b.data_entrada);
+      parcial.status = b.situacao === 'inativo' ? 'inativo' : 'ativo';
+      if (parcial.status === 'ativo') parcial.data_saida = null;
+      else set('data_saida', b.data_saida);
+
+      if (existente) {
+        usados.add(existente.id);
+        const base = atualizar.get(existente.id) || existente;
+        atualizar.set(existente.id, completa({ ...base, missao_id: missao }, parcial));
+        resultado.push({ nome, id: existente.id, refExternoId: b.ref_externo_id });
+      } else {
+        const id = crypto.randomUUID();
+        inserir.push(completa({ id, missao_id: missao }, parcial));
+        usados.add(id);
+        resultado.push({ nome, id, refExternoId: b.ref_externo_id });
+        if (refKey) porRef.set(refKey, { id, ref_externo_id: b.ref_externo_id });
+        if (!porNome.has(nk)) porNome.set(nk, { id, ref_externo_id: b.ref_externo_id });
+      }
+    }
+
+    for (const lote of this.chunk(Array.from(atualizar.values()), 500)) {
+      const { error } = await this.client.from('benfeitores').upsert(lote, { onConflict: 'id' });
+      if (error) throw error;
+    }
+    for (const lote of this.chunk(inserir, 500)) {
+      const { error } = await this.client.from('benfeitores').insert(lote);
+      if (error) throw error;
+    }
+    return resultado;
+  }
+
+  // Grava em lote as benfeitorias do tipo Dinheiro vindas de "Lançamento
+  // Benfeitor", SEM duplicar o que já existe. Lançamentos não têm ID na
+  // planilha; a identidade é (benfeitor, data, valor) e a comparação é por
+  // CONTAGEM (dois lançamentos idênticos no mesmo dia são legítimos: se o banco
+  // já tem 1 e o arquivo traz 2, só o segundo entra). Reimportar o mesmo
+  // arquivo insere 0. Disponível/observação ficam fora da chave de propósito.
+  // Um lançamento que já existe e ainda estava sem "SIM 10%" é marcado como
+  // confirmado (nunca o contrário: o app não desconfirma o que já foi confirmado).
+  public async importarBenfeitoriasBatch(
+    missaoId: string,
+    itens: { benfeitor_id: string; data: string; valor: number; disponivel?: string; observacao?: string; confirmado_10?: boolean }[]
+  ): Promise<{ inseridas: number; confirmadas: number; tipoAusente: boolean }> {
+    if (itens.length === 0) return { inseridas: 0, confirmadas: 0, tipoAusente: false };
+    const missao = toUuid(missaoId);
+
+    const { data: tipos, error: errTipos } = await this.client.from('tipos_benfeitoria').select('id, nome');
+    if (errTipos) throw errTipos;
+    const dinheiro = (tipos || []).find((t: any) => String(t.nome).trim().toLowerCase() === 'dinheiro');
+    if (!dinheiro) return { inseridas: 0, confirmadas: 0, tipoAusente: true };
+
+    const chave = (benfeitorId: any, data: any, valor: any): string =>
+      `${benfeitorId}|${String(data ?? '').slice(0, 10)}|${Number(valor || 0).toFixed(2)}`;
+
+    const existentes = await this.fetchAllRows('benfeitorias', '*', missao);
+    const fila = new Map<string, any[]>();
+    for (const e of existentes) {
+      if (e.tipo_id !== dinheiro.id) continue; // doação de outro tipo não bloqueia
+      const k = chave(e.benfeitor_id, e.data, e.valor);
+      const lista = fila.get(k);
+      if (lista) lista.push(e); else fila.set(k, [e]);
+    }
+
+    const inserir: any[] = [];
+    const atualizar: any[] = [];
+    for (const it of itens) {
+      const lista = fila.get(chave(it.benfeitor_id, it.data, it.valor));
+      if (lista && lista.length > 0) {
+        const ex = lista.shift()!; // já existe: pula (e só confirma, se for o caso)
+        if (it.confirmado_10 && !ex.confirmado_10) atualizar.push({ ...ex, confirmado_10: true });
+        continue;
+      }
+      inserir.push({
+        missao_id: missao,
+        benfeitor_id: it.benfeitor_id,
+        tipo_id: dinheiro.id,
+        valor: it.valor,
+        descricao: it.observacao || null,
+        data: it.data,
+        confirmado_10: !!it.confirmado_10,
+        disponivel: it.disponivel || null
+      });
+    }
+
+    for (const lote of this.chunk(atualizar, 500)) {
+      const { error } = await this.client.from('benfeitorias').upsert(lote, { onConflict: 'id' });
+      if (error) throw error;
+    }
+    for (const lote of this.chunk(inserir, 500)) {
+      const { error } = await this.client.from('benfeitorias').insert(lote);
+      if (error) throw error;
+    }
+    return { inseridas: inserir.length, confirmadas: atualizar.length, tipoAusente: false };
+  }
+
+  // Orquestra a importação de Benfeitores + Benfeitorias (chamada pela rota
+  // /api/importar-providencia depois de grupos/membros/lançamentos CB).
+  public async importarBenfeitoresProvidencia(
+    missaoId: string, benfeitores: any[], benfeitorias: any[]
+  ): Promise<{ benfeitores: number; benfeitorias: number; benfeitorias_confirmadas: number; avisos: string[] }> {
+    const avisos: string[] = [];
+    const rel = { benfeitores: 0, benfeitorias: 0, benfeitorias_confirmadas: 0, avisos };
+    if (benfeitores.length === 0 && benfeitorias.length === 0) return rel;
+
+    const chaveNome = (n: any) => String(n ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    let salvos: { nome: string; id: string; refExternoId?: string }[];
+    if (benfeitores.length > 0) {
+      salvos = await this.upsertBenfeitoresBatch(missaoId, benfeitores);
+    } else {
+      // Arquivo sem a aba de cadastro: os lançamentos se ligam aos benfeitores já gravados.
+      const doBanco = await this.fetchAllRows('benfeitores', 'id, nome, ref_externo_id', toUuid(missaoId));
+      salvos = doBanco.map((b: any) => ({ nome: b.nome, id: b.id, refExternoId: b.ref_externo_id }));
+    }
+    rel.benfeitores = benfeitores.length > 0 ? salvos.length : 0;
+
+    const porRef = new Map<string, string>();
+    const porNome = new Map<string, string[]>();
+    for (const b of salvos) {
+      const rk = normalizeRefId(b.refExternoId);
+      if (rk) porRef.set(rk, b.id);
+      const nk = chaveNome(b.nome);
+      porNome.set(nk, [...(porNome.get(nk) || []), b.id]);
+    }
+
+    const itens: { benfeitor_id: string; data: string; valor: number; disponivel?: string; observacao?: string; confirmado_10?: boolean }[] = [];
+    const semBenfeitor: string[] = [];
+    let semDataOuValor = 0;
+    for (const l of benfeitorias) {
+      if (!l.data || !(Number(l.valor) > 0)) { semDataOuValor++; continue; }
+      let benfeitorId: string | undefined;
+      const rk = normalizeRefId(l.benfeitor_ref_externo_id);
+      if (rk && porRef.has(rk)) {
+        benfeitorId = porRef.get(rk);
+      } else {
+        // Nome só serve se for inequívoco (homônimos não são adivinhados).
+        const ids = porNome.get(chaveNome(l.benfeitor_nome_bruto));
+        if (ids && ids.length === 1) benfeitorId = ids[0];
+      }
+      if (!benfeitorId) {
+        semBenfeitor.push(l.benfeitor_nome_bruto || l.benfeitor_ref_externo_id || '(sem identificação)');
+        continue;
+      }
+      itens.push({
+        benfeitor_id: benfeitorId, data: l.data, valor: Number(l.valor),
+        disponivel: l.disponivel, observacao: l.observacao, confirmado_10: !!l.confirmado_10
+      });
+    }
+    if (semDataOuValor > 0) {
+      avisos.push(`Lançamentos de benfeitores: ${semDataOuValor} sem data ou com valor zerado foram ignorados.`);
+    }
+    if (semBenfeitor.length > 0) {
+      const exemplos = Array.from(new Set(semBenfeitor)).slice(0, 3).join(', ');
+      avisos.push(`Lançamentos de benfeitores: ${semBenfeitor.length} sem benfeitor correspondente no cadastro foram ignorados (ex.: ${exemplos}).`);
+    }
+
+    const r = await this.importarBenfeitoriasBatch(missaoId, itens);
+    if (r.tipoAusente) {
+      avisos.push('O tipo de benfeitoria "Dinheiro" não existe em tipos_benfeitoria; nenhum lançamento de benfeitor foi gravado.');
+    }
+    rel.benfeitorias = r.inseridas;
+    rel.benfeitorias_confirmadas = r.confirmadas;
+    return rel;
+  }
+
   public async createEnvioMensal(missaoId: string, e: Omit<EnvioMensal, 'id' | 'data_envio'>): Promise<EnvioMensal> {
     const { data, error } = await this.client.from('envios_mensais').insert([{
       missao_id: toUuid(missaoId),
