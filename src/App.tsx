@@ -1075,6 +1075,8 @@ export default function App() {
                     onNavigateToNotificacoes={handleNavigateToNotificacoes}
                     onSync={handleFullSync}
                     loading={loadingStats}
+                    token={sessionToken || ''}
+                    selectedMissaoId={selectedMissaoId}
                   />
                 )}
 
