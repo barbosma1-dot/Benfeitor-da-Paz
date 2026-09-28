@@ -12,11 +12,12 @@
  * banco acontece no backend, via POST /api/importar-providencia (ver
  * functions/api/[[path]].ts), que recebe o payload já estruturado por
  * `parseProvidenciaWorkbook` e faz o upsert em lote (grupos -> membros ->
- * lançamentos).
+ * lançamentos CB -> benfeitores -> benfeitorias).
  */
 import * as XLSX from 'xlsx';
 import {
-  ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema
+  ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
+  ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema
 } from '../../schemas/schemas_providencia';
 
 // ============================================================================
@@ -71,10 +72,40 @@ export interface ImportLancamentoRow {
   data_ultimo_envio?: string;
 }
 
+// Aba "Cadastro dos Benfeitores" (Benfeitor da Paz)
+export interface ImportBenfeitorRow {
+  ref_externo_id?: string;
+  nome: string;
+  apelido?: string;
+  sexo?: string; // normalizado: 'Feminino' | 'Masculino'
+  data_nascimento?: string;
+  cpf?: string;
+  telefone?: string;
+  email?: string;
+  endereco?: string;
+  centro_evangelizacao?: string;
+  data_entrada?: string;
+  data_saida?: string;
+  situacao: 'ativo' | 'inativo';
+}
+
+// Aba "Lançamento Benfeitor" — cada linha vira uma benfeitoria do tipo Dinheiro
+export interface ImportBenfeitoriaRow {
+  benfeitor_ref_externo_id?: string;
+  benfeitor_nome_bruto?: string;
+  data?: string;
+  disponivel?: string;
+  valor: number;
+  observacao?: string;
+  confirmado_10: boolean; // coluna "SIM 10%"
+}
+
 export interface ImportProvidenciaPayload {
   grupos: ImportGrupoRow[];
   membros: ImportMembroRow[];
   lancamentos: ImportLancamentoRow[];
+  benfeitores: ImportBenfeitorRow[];
+  benfeitorias: ImportBenfeitoriaRow[];
 }
 
 export interface ImportWarning {
@@ -93,6 +124,11 @@ export interface ImportBackendReport {
   grupos: number;
   membros: number;
   lancamentos: number;
+  // Opcionais: um servidor antigo (ainda sem a importação de benfeitores)
+  // simplesmente não devolve estes campos.
+  benfeitores?: number;
+  benfeitorias?: number; // só as NOVAS (as que já existiam não contam)
+  benfeitorias_confirmadas?: number; // existentes que passaram a "SIM 10%"
   avisos: string[];
 }
 
@@ -232,7 +268,7 @@ export async function parseProvidenciaWorkbook(
   onProgress?.('Abrindo arquivo...');
   await tick(); // deixa o navegador pintar o spinner antes do parse pesado abaixo
   const buffer = file instanceof File ? await file.arrayBuffer() : file;
-  // IMPORTANTE: restringe a leitura às 3 abas realmente usadas por este
+  // IMPORTANTE: restringe a leitura às 5 abas realmente usadas por este
   // importador. A "Planilha da Providência" tem ~19 abas no total, várias
   // delas enormes só por causa de fórmulas de relatório/validação (ex.:
   // "Relatório 1 - SIMNÃO" vai até a linha 5265). Sem o filtro `sheets`, o
@@ -240,7 +276,10 @@ export async function parseProvidenciaWorkbook(
   // o controle ao navegador — em um arquivo de vários MB isso trava a aba
   // por tempo suficiente para o Chrome mostrar "Página não está respondendo".
   // Com o filtro, as demais abas nem chegam a ser parseadas.
-  const ABAS_NECESSARIAS = ['Cadastro de Grupos', 'Cadastro de Membros', 'Lançamento CB'];
+  const ABAS_NECESSARIAS = [
+    'Cadastro de Grupos', 'Cadastro de Membros', 'Lançamento CB',
+    'Cadastro dos Benfeitores', 'Lançamento Benfeitor'
+  ];
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true, sheets: ABAS_NECESSARIAS });
 
   const avisos: ImportWarning[] = [];
@@ -257,9 +296,20 @@ export async function parseProvidenciaWorkbook(
   await tick();
   const lancamentos = parseLancamentos(workbook, avisos);
 
-  onProgress?.(`Leitura concluída: ${grupos.length} grupos, ${membros.length} membros, ${lancamentos.length} lançamentos.`);
+  onProgress?.('Lendo Cadastro dos Benfeitores...');
+  await tick();
+  const benfeitores = parseBenfeitores(workbook, avisos);
 
-  return { payload: { grupos, membros, lancamentos }, avisos };
+  onProgress?.('Lendo Lançamento Benfeitor...');
+  await tick();
+  const benfeitorias = parseBenfeitorias(workbook, avisos);
+
+  onProgress?.(
+    `Leitura concluída: ${grupos.length} grupos, ${membros.length} membros, ${lancamentos.length} lançamentos CB, ` +
+    `${benfeitores.length} benfeitores, ${benfeitorias.length} lançamentos de benfeitores.`
+  );
+
+  return { payload: { grupos, membros, lancamentos, benfeitores, benfeitorias }, avisos };
 }
 
 function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGrupoRow[] {
@@ -400,6 +450,129 @@ function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       data_ultimo_envio: parseDateCell(col(row, colMap, 'DATA DO ÚLTIMO ENVIO DA MENSAGEM'))
     };
     const check = ImportLancamentoRowSchema.safeParse(item);
+    if (!check.success) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
+    }
+    resultado.push(item);
+  }
+  return resultado;
+}
+
+/** Colapsa espaços repetidos/pontas ("Rafael  Dos Santos " -> "Rafael Dos Santos"). */
+function limparNome(value: any): string | undefined {
+  const t = parseTexto(value);
+  if (!t) return undefined;
+  const limpo = t.replace(/\s+/g, ' ').trim();
+  return limpo || undefined;
+}
+
+/** A planilha tem variações como "Feminino " (com espaço) e "feminino". */
+function parseSexo(value: any): string | undefined {
+  const t = parseTexto(value);
+  if (!t) return undefined;
+  const k = t.trim().toLowerCase();
+  if (k.startsWith('fem')) return 'Feminino';
+  if (k.startsWith('masc')) return 'Masculino';
+  return t.trim();
+}
+
+function parseBenfeitores(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportBenfeitorRow[] {
+  const ABA = 'Cadastro dos Benfeitores';
+  const rows = sheetToRows(workbook, ABA);
+  if (rows.length === 0) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Aba não encontrada no arquivo.' });
+    return [];
+  }
+  const headerIdx = findHeaderRow(rows, 'NOME COMPLETO');
+  if (headerIdx === -1) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Cabeçalho não encontrado (esperava coluna "NOME COMPLETO").' });
+    return [];
+  }
+  const colMap = buildColumnMap(rows[headerIdx]);
+  const resultado: ImportBenfeitorRow[] = [];
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (isRowEmpty(row)) continue;
+    // A aba vem com milhares de linhas só com o ID pré-numerado: sem nome, ignora.
+    const nome = limparNome(col(row, colMap, 'NOME COMPLETO'));
+    if (!nome) continue;
+
+    const dataEntrada = parseDateCell(col(row, colMap, 'DATA DE ENTRADA'));
+    const dataSaida = parseDateCell(col(row, colMap, 'DATA DE SAÍDA'));
+    const situacaoTexto = normalizeHeader(col(row, colMap, 'SITUAÇÃO'));
+    const inativo = situacaoTexto === 'INATIVO' || (!situacaoTexto && !!dataSaida);
+    const ref = parseTexto(col(row, colMap, 'ID'));
+
+    const item: ImportBenfeitorRow = {
+      ref_externo_id: ref,
+      nome,
+      apelido: limparNome(col(row, colMap, 'APELIDO')),
+      sexo: parseSexo(col(row, colMap, 'SEXO')),
+      data_nascimento: parseDateCell(col(row, colMap, 'DATA DE NASCIMENTO')),
+      cpf: parseTexto(col(row, colMap, 'CPF')),
+      telefone: parseTexto(col(row, colMap, 'WHATSAPP\n(com ddd, sem traços)', 'WHATSAPP')),
+      email: parseTexto(col(row, colMap, 'EMAIL')),
+      endereco: parseTexto(col(row, colMap, 'ENDEREÇO')),
+      centro_evangelizacao: parseTexto(col(row, colMap, 'CENTRO DE EVANGELIZAÇÃO')),
+      data_entrada: dataEntrada,
+      data_saida: dataSaida,
+      situacao: inativo ? 'inativo' : 'ativo'
+    };
+
+    if (!dataEntrada) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Benfeitor "${nome}" (ID ${ref ?? '?'}) sem DATA DE ENTRADA — não entra na contagem "ativo no mês" do Resumo até você preencher.` });
+    }
+    const check = ImportBenfeitorRowSchema.safeParse(item);
+    if (!check.success) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
+    }
+    resultado.push(item);
+  }
+  return resultado;
+}
+
+function parseBenfeitorias(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportBenfeitoriaRow[] {
+  const ABA = 'Lançamento Benfeitor';
+  const rows = sheetToRows(workbook, ABA);
+  if (rows.length === 0) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Aba não encontrada no arquivo.' });
+    return [];
+  }
+  const headerIdx = findHeaderRow(rows, 'ID - NOME');
+  if (headerIdx === -1) {
+    avisos.push({ aba: ABA, linha: 0, mensagem: 'Cabeçalho não encontrado (esperava coluna "ID - NOME").' });
+    return [];
+  }
+  const colMap = buildColumnMap(rows[headerIdx]);
+  const resultado: ImportBenfeitoriaRow[] = [];
+
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (isRowEmpty(row)) continue;
+    const idNomeRaw = col(row, colMap, 'ID - NOME');
+    if (!idNomeRaw || !String(idNomeRaw).trim()) continue;
+
+    const { ref, nome } = parseIdNome(idNomeRaw);
+    const valor = parseNumero(col(row, colMap, 'VALOR'));
+    const data = parseDateCell(col(row, colMap, 'DATA DE RECEBIMENTO'));
+
+    if (!data) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Lançamento de "${nome || ref}" sem DATA DE RECEBIMENTO — será ignorado.` });
+    } else if (valor <= 0) {
+      avisos.push({ aba: ABA, linha: r + 1, mensagem: `Lançamento de "${nome || ref}" com VALOR zerado — será ignorado.` });
+    }
+
+    const item: ImportBenfeitoriaRow = {
+      benfeitor_ref_externo_id: ref,
+      benfeitor_nome_bruto: nome ? nome.replace(/\s+/g, ' ').trim() : undefined,
+      data,
+      disponivel: parseTexto(col(row, colMap, 'DISPONÍVEL')),
+      valor,
+      observacao: parseTexto(col(row, colMap, 'OBSERVAÇÃO')),
+      confirmado_10: parseSimNao(col(row, colMap, 'SIM 10%'))
+    };
+    const check = ImportBenfeitoriaRowSchema.safeParse(item);
     if (!check.success) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
