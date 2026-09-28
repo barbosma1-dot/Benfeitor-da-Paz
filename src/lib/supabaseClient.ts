@@ -12,12 +12,9 @@ if (!supabaseUrl || !supabaseAnonKey) {
 
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder-project.supabase.co',
-  supabaseAnonKey || 'placeholder-key',
-  {
-    auth: {
-      // Evita o travamento conhecido do navigator.locks em Chrome Android / PWA,
-      // onde getSession() pode nunca resolver se um lock anterior não foi liberado.
-      lock: async (_name, _acquireTimeout, fn) => fn(),
-    },
-  }
+  supabaseAnonKey || 'placeholder-key'
+  // Sem a opção `lock`: ela está obsoleta no supabase-js 2.116 (o próprio aviso
+  // do console diz que o cliente agora coordena a renovação da sessão sem lock),
+  // então o workaround antigo para o travamento do navigator.locks no Chrome
+  // Android não é mais necessário.
 );
