@@ -1,5 +1,8 @@
 import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
-import { ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema, validarLote } from '../../src/schemas/schemas_providencia';
+import {
+  ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
+  ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema, validarLote
+} from '../../src/schemas/schemas_providencia';
 
 interface Env {
   SUPABASE_URL: string;
@@ -586,10 +589,15 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
     // IMPORTAÇÃO EM LOTE — Planilha da Providência
     // Recebe { grupos: [...], membros: [...], lancamentos: [...] } já parseados
-    // no navegador (src/utils/excel/providencia.ts) e grava em ordem: grupos -> membros -> lançamentos.
+    // no navegador (src/utils/excel/providencia.ts) e grava em ordem: grupos -> membros -> lançamentos CB
+    // -> benfeitores -> benfeitorias. `benfeitores` e `benfeitorias` são opcionais (navegador antigo).
     if (entity === 'importar-providencia' && method === 'POST') {
       const body: any = await context.request.json();
-      const relatorio: any = { grupos: 0, membros: 0, lancamentos: 0, avisos: [] as string[] };
+      const relatorio: any = {
+        grupos: 0, membros: 0, lancamentos: 0,
+        benfeitores: 0, benfeitorias: 0, benfeitorias_confirmadas: 0,
+        avisos: [] as string[]
+      };
 
       if (!Array.isArray(body?.grupos) || !Array.isArray(body?.membros) || !Array.isArray(body?.lancamentos)) {
         return new Response(JSON.stringify({
@@ -672,6 +680,32 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         };
       });
       relatorio.lancamentos = await db.insertLancamentosBatch(targetMissaoId, lancamentosResolvidos);
+
+      // 4. Benfeitores + 5. Benfeitorias (Lançamento Benfeitor -> tipo "Dinheiro").
+      // Tudo em memória + poucas chamadas ao banco (ver importarBenfeitoresProvidencia).
+      const listaBenfeitores: any[] = Array.isArray(body.benfeitores) ? body.benfeitores : [];
+      const listaBenfeitorias: any[] = Array.isArray(body.benfeitorias) ? body.benfeitorias : [];
+      if (listaBenfeitores.length > 0 || listaBenfeitorias.length > 0) {
+        const benfeitoresValidados = validarLote(ImportBenfeitorRowSchema, listaBenfeitores);
+        const benfeitoriasValidadas = validarLote(ImportBenfeitoriaRowSchema, listaBenfeitorias);
+        // Avisos agrupados (uma linha por tipo), não um por item.
+        if (benfeitoresValidados.issues.length > 0) {
+          const i = benfeitoresValidados.issues[0];
+          relatorio.avisos.push(`Benfeitores: ${benfeitoresValidados.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+        }
+        if (benfeitoriasValidadas.issues.length > 0) {
+          const i = benfeitoriasValidadas.issues[0];
+          relatorio.avisos.push(`Lançamentos de benfeitores: ${benfeitoriasValidadas.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+        }
+
+        const relBenf = await db.importarBenfeitoresProvidencia(
+          targetMissaoId, benfeitoresValidados.validos, benfeitoriasValidadas.validos
+        );
+        relatorio.benfeitores = relBenf.benfeitores;
+        relatorio.benfeitorias = relBenf.benfeitorias;
+        relatorio.benfeitorias_confirmadas = relBenf.benfeitorias_confirmadas;
+        relatorio.avisos.push(...relBenf.avisos);
+      }
 
       return new Response(JSON.stringify(relatorio), { status: 201, headers });
     }
