@@ -198,7 +198,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         benfeitorias = undefined;
       }
 
-      const grupoPorId = new Map(grupos.map((g: any) => [g.id, g]));
+      const grupoPorId = new Map<string, any>(grupos.map((g: any) => [g.id, g] as [string, any]));
 
       const membros = membrosRaw.map((m: any) => ({
         ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv,

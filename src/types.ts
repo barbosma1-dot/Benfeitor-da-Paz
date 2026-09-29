@@ -134,6 +134,20 @@ export interface LancamentoCB {
   created_at?: string; // ISO DateTime
 }
 
+export interface ComprovanteCB {
+  id: string;
+  missao_id: string;
+  lancamento_id: string;
+  nome_original: string;
+  mime_type: string;
+  tamanho_bytes: number;
+  sha256: string;
+  storage_path: string;
+  anexado_por?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
 // Seções do Resumo que têm "VALOR PREVISTO" na planilha original (digitado
 // manualmente lá, aqui vira meta editável por mês/ano).
 export type SecaoMeta = 'CAL_10' | 'CAL_5' | 'OBRA_10' | 'BENFEITOR';

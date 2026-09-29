@@ -231,7 +231,7 @@ export function validarLote<T>(
   const issues: ValidationIssue[] = [];
   itens.forEach((item, idx) => {
     const r = schema.safeParse(item);
-    if (!r.success) {
+    if (r.success === false) {
       issues.push({
         linha: idx,
         mensagem: r.error.issues.map(i => `${i.path.join('.') || '(raiz)'}: ${i.message}`).join('; ')

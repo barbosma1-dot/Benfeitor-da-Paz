@@ -1,13 +1,35 @@
-import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
+import { SupabaseDB, normalizeRefId, toUuid } from '../../src/db/supabase_db';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
   ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema, validarLote
 } from '../../src/schemas/schemas_providencia';
+import {
+  COMPROVANTES_BUCKET, sha256Hex, validarComprovante,
+  comprovantePublico, extensaoComprovante
+} from '../../src/storage/comprovantes';
 
 interface Env {
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   GEMINI_API_KEY: string;
+}
+
+const COMPROVANTE_COLUMNS = [
+  'id', 'missao_id', 'lancamento_id', 'nome_original', 'mime_type',
+  'tamanho_bytes', 'sha256', 'storage_path', 'anexado_por', 'created_at', 'updated_at'
+].join(', ');
+
+function jsonResponse(body: unknown, headers: Record<string, string>, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function missaoPermitida(
+  missaoId: string,
+  alvo: string | string[]
+): boolean {
+  if (alvo === 'all') return true;
+  if (Array.isArray(alvo)) return alvo.map(toUuid).includes(missaoId);
+  return toUuid(alvo) === missaoId;
 }
 
 export async function onRequest(context: { request: Request; env: Env; params: { path?: string[] }; waitUntil?: (promise: Promise<any>) => void }): Promise<Response> {
@@ -199,6 +221,174 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         nivel_acesso: admin.nivel_acesso,
         missoes: permittedMissoes
       }), { headers });
+    }
+
+    // === COMPROVANTES DE LANÇAMENTOS CB ===
+    // Arquivos ficam sempre no bucket privado; o navegador só recebe os bytes
+    // depois que a autorização por missão já foi validada nesta função.
+    if (entity === 'comprovantes') {
+      if (method === 'GET' && id && pathSegments[2] === 'arquivo') {
+        const { data: comprovanteRaw, error } = await db.client
+          .from('comprovantes_cb')
+          .select(COMPROVANTE_COLUMNS)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) throw error;
+        const comprovante: any = comprovanteRaw;
+        if (!comprovante || !missaoPermitida(comprovante.missao_id, missaoFilter)) {
+          return jsonResponse({ error: 'Comprovante não encontrado.' }, headers, 404);
+        }
+
+        const { data: arquivo, error: downloadError } = await db.client.storage
+          .from(COMPROVANTES_BUCKET)
+          .download(comprovante.storage_path);
+        if (downloadError || !arquivo) {
+          throw downloadError || new Error('Arquivo do comprovante não encontrado no Storage.');
+        }
+        const arquivoHeaders = {
+          'Content-Type': comprovante.mime_type,
+          'Content-Disposition': `inline; filename="${String(comprovante.nome_original).replace(/["\\\r\n]/g, '_')}"`,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Access-Control-Allow-Origin': headers['Access-Control-Allow-Origin']
+        };
+        return new Response(await arquivo.arrayBuffer(), { headers: arquivoHeaders });
+      }
+
+      if (method === 'GET' && !id) {
+        const lancamentoId = url.searchParams.get('lancamento_id');
+        let query = db.client.from('comprovantes_cb').select(COMPROVANTE_COLUMNS);
+        if (missaoFilter !== 'all') {
+          query = Array.isArray(missaoFilter)
+            ? query.in('missao_id', missaoFilter.map(toUuid))
+            : query.eq('missao_id', toUuid(missaoFilter));
+        }
+        if (lancamentoId) query = query.eq('lancamento_id', lancamentoId);
+        const { data, error } = await query.order('created_at', { ascending: false });
+        if (error) throw error;
+        return jsonResponse((data || []).map(comprovantePublico), headers);
+      }
+
+      if (method === 'POST' && !id) {
+        const form = await context.request.formData();
+        const lancamentoId = String(form.get('lancamento_id') || '');
+        const file = form.get('file');
+        if (!lancamentoId || !(file instanceof File)) {
+          return jsonResponse({ error: 'Envie lancamento_id e um arquivo no campo file.' }, headers, 400);
+        }
+        const validationError = validarComprovante(file);
+        if (validationError) return jsonResponse({ error: validationError }, headers, 400);
+
+        const { data: lancamento, error: lancamentoError } = await db.client
+          .from('lancamentos_cb')
+          .select('id, missao_id')
+          .eq('id', lancamentoId)
+          .maybeSingle();
+        if (lancamentoError) throw lancamentoError;
+        if (!lancamento || !missaoPermitida(lancamento.missao_id, missaoFilter)) {
+          return jsonResponse({ error: 'Lançamento não encontrado ou sem acesso.' }, headers, 404);
+        }
+
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const sha256 = await sha256Hex(bytes);
+        const { data: existente, error: existenteError } = await db.client
+          .from('comprovantes_cb')
+          .select(COMPROVANTE_COLUMNS)
+          .eq('lancamento_id', lancamentoId)
+          .eq('sha256', sha256)
+          .maybeSingle();
+        if (existenteError) throw existenteError;
+        if (existente) return jsonResponse({ ...comprovantePublico(existente), duplicado: true }, headers);
+
+        const storagePath = `${lancamento.missao_id}/${lancamento.id}/${crypto.randomUUID()}.${extensaoComprovante(file.name)}`;
+        const { error: uploadError } = await db.client.storage
+          .from(COMPROVANTES_BUCKET)
+          .upload(storagePath, bytes, { contentType: file.type, upsert: false });
+        if (uploadError) throw uploadError;
+
+        const { data: criado, error: insertError } = await db.client
+          .from('comprovantes_cb')
+          .insert({
+            missao_id: lancamento.missao_id,
+            lancamento_id: lancamento.id,
+            nome_original: file.name,
+            mime_type: file.type,
+            tamanho_bytes: file.size,
+            sha256,
+            storage_path: storagePath,
+            anexado_por: email
+          })
+          .select(COMPROVANTE_COLUMNS)
+          .single();
+        if (insertError) {
+          await db.client.storage.from(COMPROVANTES_BUCKET).remove([storagePath]);
+          throw insertError;
+        }
+        return jsonResponse(comprovantePublico(criado), headers, 201);
+      }
+
+      if (id && (method === 'PUT' || method === 'DELETE')) {
+        const { data: atualRaw, error: atualError } = await db.client
+          .from('comprovantes_cb')
+          .select(COMPROVANTE_COLUMNS)
+          .eq('id', id)
+          .maybeSingle();
+        if (atualError) throw atualError;
+        const atual: any = atualRaw;
+        if (!atual || !missaoPermitida(atual.missao_id, missaoFilter)) {
+          return jsonResponse({ error: 'Comprovante não encontrado.' }, headers, 404);
+        }
+
+        if (method === 'DELETE') {
+          const { error: removeRowError } = await db.client.from('comprovantes_cb').delete().eq('id', id);
+          if (removeRowError) throw removeRowError;
+          await db.client.storage.from(COMPROVANTES_BUCKET).remove([atual.storage_path]);
+          return jsonResponse({ success: true }, headers);
+        }
+
+        const form = await context.request.formData();
+        const file = form.get('file');
+        if (!(file instanceof File)) return jsonResponse({ error: 'Envie um arquivo no campo file.' }, headers, 400);
+        const validationError = validarComprovante(file);
+        if (validationError) return jsonResponse({ error: validationError }, headers, 400);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const sha256 = await sha256Hex(bytes);
+        const { data: duplicado, error: duplicadoError } = await db.client
+          .from('comprovantes_cb')
+          .select('id')
+          .eq('lancamento_id', atual.lancamento_id)
+          .eq('sha256', sha256)
+          .neq('id', id)
+          .maybeSingle();
+        if (duplicadoError) throw duplicadoError;
+        if (duplicado) return jsonResponse({ error: 'Este arquivo já está anexado a este lançamento.' }, headers, 409);
+
+        const novoPath = `${atual.missao_id}/${atual.lancamento_id}/${crypto.randomUUID()}.${extensaoComprovante(file.name)}`;
+        const { error: uploadError } = await db.client.storage
+          .from(COMPROVANTES_BUCKET)
+          .upload(novoPath, bytes, { contentType: file.type, upsert: false });
+        if (uploadError) throw uploadError;
+        const { data: atualizado, error: updateError } = await db.client
+          .from('comprovantes_cb')
+          .update({
+            nome_original: file.name,
+            mime_type: file.type,
+            tamanho_bytes: file.size,
+            sha256,
+            storage_path: novoPath,
+            anexado_por: email,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', id)
+          .select(COMPROVANTE_COLUMNS)
+          .single();
+        if (updateError) {
+          await db.client.storage.from(COMPROVANTES_BUCKET).remove([novoPath]);
+          throw updateError;
+        }
+        await db.client.storage.from(COMPROVANTES_BUCKET).remove([atual.storage_path]);
+        return jsonResponse(comprovantePublico(atualizado), headers);
+      }
     }
 
     // === 3. TABELAS ADMINISTRATIVAS DO CRM ===

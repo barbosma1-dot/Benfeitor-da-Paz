@@ -343,7 +343,7 @@ function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGr
       grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
     };
     const check = ImportGrupoRowSchema.safeParse(item);
-    if (!check.success) {
+    if (check.success === false) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -398,7 +398,7 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
       grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
     };
     const check = ImportMembroRowSchema.safeParse(item);
-    if (!check.success) {
+    if (check.success === false) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -450,7 +450,7 @@ function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       data_ultimo_envio: parseDateCell(col(row, colMap, 'DATA DO ÚLTIMO ENVIO DA MENSAGEM'))
     };
     const check = ImportLancamentoRowSchema.safeParse(item);
-    if (!check.success) {
+    if (check.success === false) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -524,7 +524,7 @@ function parseBenfeitores(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Benfeitor "${nome}" (ID ${ref ?? '?'}) sem DATA DE ENTRADA — não entra na contagem "ativo no mês" do Resumo até você preencher.` });
     }
     const check = ImportBenfeitorRowSchema.safeParse(item);
-    if (!check.success) {
+    if (check.success === false) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -573,7 +573,7 @@ function parseBenfeitorias(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Im
       confirmado_10: parseSimNao(col(row, colMap, 'SIM 10%'))
     };
     const check = ImportBenfeitoriaRowSchema.safeParse(item);
-    if (!check.success) {
+    if (check.success === false) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);

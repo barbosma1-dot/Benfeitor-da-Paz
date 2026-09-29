@@ -22,5 +22,23 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": [
+    "src/App.tsx",
+    "src/main.tsx",
+    "src/types.ts",
+    "src/components/**/*.tsx",
+    "src/db/supabase_db.ts",
+    "src/lib/**/*.ts",
+    "src/schemas/**/*.ts",
+    "src/storage/**/*.ts",
+    "src/utils/**/*.ts",
+    "functions/**/*.ts"
+  ],
+  "exclude": [
+    "src/db/local_db.ts",
+    "src/db/seed_schema.ts",
+    "server.ts",
+    "**/*.d.ts"
+  ]
 }
