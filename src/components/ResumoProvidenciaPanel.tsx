@@ -28,13 +28,26 @@ const DESTAQUES: { titulo: string; label: string; icon: any; cor: string; barra:
   { titulo: 'BENFEITOR DA PAZ', label: 'Benfeitor da Paz', icon: HeartHandshake, cor: 'bg-emerald-50 text-emerald-700', barra: 'bg-emerald-500' }
 ];
 
+// Converte uma linha de membro (ou de membros_ano, já combinada com o membro) para o formato do motor do Resumo.
+const paraExportMembro = (m: any): ExportMembro => ({
+  ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv, data_entrada: m.data_entrada,
+  tipo_membro: m.tipo_membro,
+  is_formador_comunitario: !!m.is_formador_comunitario, is_formador_assistente: !!m.is_formador_assistente,
+  is_formador_pessoal: !!m.is_formador_pessoal, is_pastor_grupo: !!m.is_pastor_grupo,
+  is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
+  is_vocacionado: !!m.is_vocacionado, data_saida: m.data_saida,
+  situacao: m.situacao || 'ativo', grupo_difusao: !!m.grupo_difusao
+});
+
 export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Props) {
   const anoAtual = new Date().getFullYear();
   const [ano, setAno] = useState<number>(anoAtual);
   const [mes, setMes] = useState<number>(new Date().getMonth() + 1);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
-  const [membros, setMembros] = useState<ExportMembro[]>([]);
+  const [membrosAtuais, setMembrosAtuais] = useState<ExportMembro[]>([]);
+  const [membrosRaw, setMembrosRaw] = useState<any[]>([]);
+  const [membrosAno, setMembrosAno] = useState<any[] | null>(null);
   const [lancamentos, setLancamentos] = useState<ExportLancamento[]>([]);
   const [benfeitores, setBenfeitores] = useState<ExportBenfeitor[] | undefined>();
   const [benfeitorias, setBenfeitorias] = useState<ExportBenfeitoria[] | undefined>();
@@ -63,17 +76,8 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
 
       const membroPorId = new Map<string, any>(membrosRaw.map((m: any) => [m.id, m]));
 
-      setMembros(
-        membrosRaw.map((m: any) => ({
-          ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv, data_entrada: m.data_entrada,
-          tipo_membro: m.tipo_membro,
-          is_formador_comunitario: !!m.is_formador_comunitario, is_formador_assistente: !!m.is_formador_assistente,
-          is_formador_pessoal: !!m.is_formador_pessoal, is_pastor_grupo: !!m.is_pastor_grupo,
-          is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
-          is_vocacionado: !!m.is_vocacionado, data_saida: m.data_saida,
-          situacao: m.situacao || 'ativo', grupo_difusao: !!m.grupo_difusao
-        }))
-      );
+      setMembrosRaw(membrosRaw);
+      setMembrosAtuais(membrosRaw.map(paraExportMembro));
 
       setLancamentos(
         lancRaw.map((l: any) => {
@@ -127,6 +131,34 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
     })();
     return () => { cancelado = true; };
   }, [apiFetch, ano]);
+
+  // Cadastro do ANO escolhido (tipo, entrada/saída e grupo daquele ano). Se o ano não tiver
+  // cadastro próprio, o Resumo usa o cadastro atual dos membros.
+  useEffect(() => {
+    let cancelado = false;
+    setMembrosAno(null);
+    (async () => {
+      try {
+        const res = await apiFetch(`/api/membros-ano?ano=${ano}`);
+        if (!res.ok) return;
+        const raw = await res.json();
+        if (!cancelado) setMembrosAno(Array.isArray(raw) ? raw : []);
+      } catch { /* sem cadastro por ano: usa o cadastro atual */ }
+    })();
+    return () => { cancelado = true; };
+  }, [apiFetch, ano]);
+
+  const membros = useMemo<ExportMembro[]>(() => {
+    if (!membrosAno || membrosAno.length === 0) return membrosAtuais;
+    const porId = new Map<string, any>(membrosRaw.map((m: any) => [m.id, m]));
+    const out: ExportMembro[] = [];
+    for (const r of membrosAno) {
+      const base = porId.get(r.membro_id);
+      if (!base) continue;
+      out.push(paraExportMembro({ ...base, ...r, ref_externo_id: base.ref_externo_id, nome: base.nome, cv: r.cv ?? base.cv }));
+    }
+    return out;
+  }, [membrosAno, membrosAtuais, membrosRaw]);
 
   const anosDisponiveis = useMemo(() => {
     const s = new Set<number>([anoAtual]);
