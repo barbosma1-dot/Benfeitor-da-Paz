@@ -648,13 +648,24 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       // Normaliza o ID igual ao Cadastro de Membros: "03" (como aparece em
       // "Lançamento CB") e "3" (como aparece em "Cadastro de Membros") têm
       // que casar com o mesmo membro — ver normalizeRefId em supabase_db.ts.
-      const porRef = new Map(
-        membrosResultado.filter(m => m.refExternoId).map(m => [normalizeRefId(m.refExternoId), m.id])
-      );
+      // Além dos membros que vieram no arquivo, considera todos os membros já
+      // gravados na missão (1 consulta). Assim, um arquivo que traga só alguns
+      // membros (ou só lançamentos) continua ligando cada lançamento ao membro
+      // certo pelo ID, sem gravar o lançamento como texto bruto.
+      const membrosDoBanco = await db.listarMembrosRefs(targetMissaoId);
+      const porRef = new Map<string, string>();
+      for (const m of membrosDoBanco) {
+        const rk = normalizeRefId(m.refExternoId);
+        if (rk) porRef.set(rk, m.id);
+      }
+      for (const m of membrosResultado) {
+        const rk = normalizeRefId(m.refExternoId);
+        if (rk) porRef.set(rk, m.id);
+      }
       // Nome não é chave única (há homônimos reais no cadastro) — mantém o
       // primeiro em caso de colisão, em vez de sobrescrever com o último.
       const porNome = new Map<string, string>();
-      for (const m of membrosResultado) {
+      for (const m of [...membrosResultado, ...membrosDoBanco]) {
         const k = m.nome.trim().toLowerCase();
         if (!porNome.has(k)) porNome.set(k, m.id);
       }
