@@ -14,6 +14,12 @@ interface NotificacoesViewProps {
   loading: boolean;
 }
 
+// 'YYYY-MM-DD' -> 'DD/MM' sem new Date() (evita o recuo de um dia por fuso UTC).
+function formatarDiaMesISO(v: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(v || '');
+  return m ? `${m[2]}/${m[1]}` : v;
+}
+
 export default function NotificacoesView({
   notificacoes,
   benfeitores,
@@ -126,7 +132,7 @@ export default function NotificacoesView({
               const b = benfeitores.find(x => x.id === n.benfeitor_id);
               const isSelected = selectedNotif?.id === n.id;
               const bData = b?.data_nascimento 
-                ? new Date(b.data_nascimento).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) 
+                ? formatarDiaMesISO(b.data_nascimento) 
                 : '';
 
               return (
