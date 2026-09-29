@@ -964,6 +964,15 @@ export class SupabaseDB {
     return resultado;
   }
 
+  // Lista (id, nome, ref_externo_id) de TODOS os membros da missão, numa única
+  // consulta. A importação usa isto para ligar lançamentos a membros que já
+  // estão no banco mesmo quando o arquivo importado não traz o cadastro deles
+  // (ex.: planilha só com lançamentos).
+  public async listarMembrosRefs(missaoId: string): Promise<{ nome: string; id: string; refExternoId?: string }[]> {
+    const rows = await this.fetchAllRows('membros_obra', 'id, nome, ref_externo_id', toUuid(missaoId));
+    return rows.map((r: any) => ({ nome: r.nome, id: r.id, refExternoId: r.ref_externo_id ?? undefined }));
+  }
+
   // === LANÇAMENTOS CB (Planilha da Providência) ===
 
   public async getLancamentosCB(missaoId: MissaoFilter): Promise<LancamentoCB[]> {
