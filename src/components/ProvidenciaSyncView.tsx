@@ -489,7 +489,7 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
 
       {modalAberto && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
-          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
+          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Grupo' : 'Novo Grupo'}</h3>
               <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
@@ -833,7 +833,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
 
       {modalAberto && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
-          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Lançamento' : 'Novo Lançamento'}</h3>
               <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
