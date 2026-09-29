@@ -370,12 +370,38 @@ export class SupabaseDB {
     return data || [];
   }
 
+  // O PostgREST/Supabase devolve no máximo 1000 linhas por consulta. Sem paginar,
+  // tabelas maiores (ex.: lancamentos_cb com ~8 mil linhas) chegavam truncadas ao app
+  // e os meses mais antigos apareciam zerados. Aqui lemos em blocos de 1000 com
+  // ordenação estável (coluna de ordem + id) e teto de páginas por segurança
+  // (Cloudflare Workers limita subrequests por requisição).
+  private async selectAllPaged(
+    table: string,
+    missaoId: MissaoFilter,
+    orderCol: string,
+    ascending = false,
+    maxPaginas = 40
+  ): Promise<any[]> {
+    const out: any[] = [];
+    const pagina = 1000;
+    for (let i = 0; i < maxPaginas; i++) {
+      const from = i * pagina;
+      let query = this.client.from(table).select('*');
+      query = applyMissaoFilter(query, missaoId);
+      const { data, error } = await query
+        .order(orderCol, { ascending })
+        .order('id', { ascending: true })
+        .range(from, from + pagina - 1);
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < pagina) return out;
+    }
+    throw new Error(`Leitura de "${table}" excedeu ${maxPaginas * pagina} linhas; aumente maxPaginas ou filtre por ano.`);
+  }
+
   public async getBenfeitorias(missaoId: MissaoFilter): Promise<Benfeitoria[]> {
-    let query = this.client.from('benfeitorias').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data', { ascending: false });
-    if (error) throw error;
-    return (data || []).map(b => ({
+    const data = await this.selectAllPaged('benfeitorias', missaoId, 'data');
+    return (data || []).map((b: any) => ({
       ...b,
       valor: b.valor !== null ? Number(b.valor) : undefined
     }));
@@ -976,10 +1002,7 @@ export class SupabaseDB {
   // === LANÇAMENTOS CB (Planilha da Providência) ===
 
   public async getLancamentosCB(missaoId: MissaoFilter): Promise<LancamentoCB[]> {
-    let query = this.client.from('lancamentos_cb').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data_recebimento', { ascending: false });
-    if (error) throw error;
+    const data = await this.selectAllPaged('lancamentos_cb', missaoId, 'data_recebimento');
     return (data || []).map((l: any) => ({ ...l, valor_10: Number(l.valor_10 || 0), valor_5: Number(l.valor_5 || 0) }));
   }
 
