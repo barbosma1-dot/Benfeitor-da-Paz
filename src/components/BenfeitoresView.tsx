@@ -344,10 +344,10 @@ export default function BenfeitoresView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in h-[calc(100vh-120px)] overflow-hidden">
+    <div className="flex flex-col lg:grid lg:grid-cols-3 gap-6 animate-fade-in h-[calc(100dvh-120px)] overflow-hidden">
       
       {/* Coluna da Esquerda: Lista e Filtros */}
-      <div className="lg:col-span-1 bg-white border border-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-xs">
+      <div className={`lg:col-span-1 bg-white border border-gray-100 rounded-2xl flex-col h-full min-h-0 overflow-hidden shadow-xs ${activeBenfeitor ? 'hidden lg:flex' : 'flex'}`}>
         
         {/* Cabeçalho, Busca e Botão Novo */}
         <div className="p-4 border-b border-gray-100 space-y-3 flex-shrink-0">
@@ -431,7 +431,7 @@ export default function BenfeitoresView({
                 <div
                   key={b.id}
                   onClick={() => onSelectBenfeitor(b.id)}
-                  className={`p-3.5 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                  className={`p-4 min-h-[72px] text-left transition-all cursor-pointer flex items-center justify-between gap-3 active:bg-yellow-50 ${
                     isSelected ? 'bg-yellow-50/40 border-r-4 border-yellow-500' : 'hover:bg-gray-50'
                   }`}
                 >
@@ -472,7 +472,7 @@ export default function BenfeitoresView({
       </div>
 
       {/* Coluna da Direita (2/3): Painel de Detalhes ou Scratchpad */}
-      <div className="lg:col-span-2 bg-white border border-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-xs relative">
+      <div className={`lg:col-span-2 bg-white border border-gray-100 rounded-2xl flex-col h-full min-h-0 overflow-hidden shadow-xs relative ${activeBenfeitor ? 'flex' : 'hidden lg:flex'}`}>
         {activeBenfeitor ? (
           <div className="flex-1 flex flex-col h-full overflow-hidden">
             
