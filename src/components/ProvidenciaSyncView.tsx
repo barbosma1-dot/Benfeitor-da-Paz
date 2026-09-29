@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import ComprovantesPanel from './ComprovantesPanel.js';
 import ComprovantesLote from './ComprovantesLote.js';
+import AvisosImportacao from './AvisosImportacao.js';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
   ImportWarning, ImportBackendReport
@@ -324,15 +325,12 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
               </span>
             </div>
 
-            {(avisosLeitura.length > 0 || relatorio.avisos.length > 0) && (
-              <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 max-h-56 overflow-y-auto">
-                <div className="font-semibold mb-1 flex items-center gap-1"><AlertTriangle className="w-4 h-4" /> Avisos ({avisosLeitura.length + relatorio.avisos.length})</div>
-                <ul className="list-disc list-inside space-y-0.5">
-                  {avisosLeitura.map((a, i) => <li key={`l${i}`}>[{a.aba}, linha {a.linha}] {a.mensagem}</li>)}
-                  {relatorio.avisos.map((a, i) => <li key={`b${i}`}>{a}</li>)}
-                </ul>
-              </div>
-            )}
+            <AvisosImportacao
+              avisosLeitura={avisosLeitura}
+              agrupados={relatorio.avisos_agrupados}
+              outros={relatorio.avisos_outros}
+              avisosTexto={relatorio.avisos}
+            />
 
             <button onClick={reiniciar} className="text-sm text-amber-700 hover:underline">Importar outro arquivo</button>
           </div>
