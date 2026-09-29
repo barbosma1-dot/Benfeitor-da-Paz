@@ -5,8 +5,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2,
-  Users, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target
+  Users, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target, Paperclip
 } from 'lucide-react';
+import ComprovantesPanel from './ComprovantesPanel.js';
+import ComprovantesLote from './ComprovantesLote.js';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
   ImportWarning, ImportBackendReport
@@ -321,6 +323,9 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
           {exportando ? 'Gerando arquivo...' : 'Exportar .xlsx'}
         </button>
       </div>
+
+      {/* Comprovantes em lote (exportar/importar ZIP) */}
+      <ComprovantesLote apiFetch={apiFetch} />
     </div>
   );
 }
@@ -663,10 +668,24 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
   const [salvando, setSalvando] = useState(false);
   const [excluindoId, setExcluindoId] = useState<string | null>(null);
   const [membroEscolhidoNome, setMembroEscolhidoNome] = useState('');
+  const [anexosPorLancamento, setAnexosPorLancamento] = useState<Map<string, number>>(new Map());
+
+  // Falha aqui (ex.: migration ainda não aplicada) não pode derrubar a lista de lançamentos.
+  const carregarAnexos = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/comprovantes');
+      if (!res.ok) return;
+      const lista: { lancamento_id: string }[] = await res.json();
+      const m = new Map<string, number>();
+      lista.forEach(c => m.set(c.lancamento_id, (m.get(c.lancamento_id) || 0) + 1));
+      setAnexosPorLancamento(m);
+    } catch { /* ignora */ }
+  }, [apiFetch]);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
     setErro(null);
+    carregarAnexos();
     try {
       const [resL, resM] = await Promise.all([apiFetch('/api/lancamentos-cb'), apiFetch('/api/membros')]);
       if (!resL.ok) throw new Error(`HTTP ${resL.status}`);
@@ -680,7 +699,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
     } finally {
       setCarregando(false);
     }
-  }, [apiFetch]);
+  }, [apiFetch, carregarAnexos]);
 
   useEffect(() => { carregar(); }, [carregar]);
 
@@ -813,6 +832,11 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
                 <td className="px-2 py-2 text-gray-600">{l.mensagem_enviada ? 'Sim' : 'Não'}</td>
                 <td className="px-2 py-2">
                   <div className="flex justify-end gap-1">
+                    {(anexosPorLancamento.get(l.id) || 0) > 0 && (
+                      <button onClick={() => abrirEdicao(l)} title="Comprovantes" className="inline-flex items-center gap-0.5 px-1.5 text-xs text-amber-700 hover:bg-amber-50 rounded">
+                        <Paperclip className="w-3.5 h-3.5" />{anexosPorLancamento.get(l.id)}
+                      </button>
+                    )}
                     <button onClick={() => abrirEdicao(l)} className="p-1.5 text-gray-500 hover:text-amber-700 hover:bg-amber-50 rounded"><Edit2 className="w-4 h-4" /></button>
                     <button onClick={() => excluir(l)} disabled={excluindoId === l.id} className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded disabled:opacity-50">
                       {excluindoId === l.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
@@ -874,6 +898,12 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
                 Mensagem já enviada
               </label>
             </div>
+
+            {editando ? (
+              <ComprovantesPanel apiFetch={apiFetch} lancamentoId={editando.id} onChange={carregarAnexos} />
+            ) : (
+              <p className="text-xs text-gray-400 border-t border-gray-100 pt-3">Salve o lançamento para anexar comprovantes.</p>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
