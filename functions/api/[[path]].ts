@@ -672,6 +672,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
+        // Ano do grupo (a tabela é por ano). Sem ano válido, o banco assume o ano atual.
+        const anoGrupo = Number.isInteger(Number(body.ano)) && Number(body.ano) >= 2000 && Number(body.ano) <= 2100
+          ? Number(body.ano)
+          : undefined;
         const newG = await db.createGrupo(targetMissaoId, {
           nome: body.nome,
           tipo: body.tipo,
@@ -679,14 +683,17 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           formador_pastor_nome: body.formador_pastor_nome,
           data_inicio: body.data_inicio,
           data_encerramento: body.data_encerramento,
-          grupo_difusao: body.grupo_difusao ?? false
-        });
+          grupo_difusao: body.grupo_difusao ?? false,
+          ...(anoGrupo !== undefined ? { ano: anoGrupo } : {})
+        } as any);
         return new Response(JSON.stringify(newG), { status: 201, headers });
       }
 
       if (id && method === 'PUT') {
         const body: any = await context.request.json();
-        const updated = await db.updateGrupo(id, body);
+        // O ano de um grupo existente não muda por aqui (evita conflito com a chave única missão+nome+ano).
+        const { ano: _anoIgnorado, ...bodySemAno } = body;
+        const updated = await db.updateGrupo(id, bodySemAno);
         return new Response(JSON.stringify(updated), { headers });
       }
 
