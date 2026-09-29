@@ -752,6 +752,13 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
+    // CADASTRO DE MEMBROS POR ANO (somente leitura) — base do Resumo da Providência de cada ano
+    if (entity === 'membros-ano' && !id && method === 'GET') {
+      const ano = Number(url.searchParams.get('ano')) || new Date().getFullYear();
+      const list = await db.getMembrosAno(missaoFilter, ano);
+      return new Response(JSON.stringify(list), { headers });
+    }
+
     // METAS PROVIDÊNCIA (VALOR PREVISTO mensal — só existe para CAL-10%, CAL-5%, OBRA-10%
     // e Benfeitor da Paz na planilha original; aqui é digitado manualmente por mês/ano,
     // não importado do Excel)
