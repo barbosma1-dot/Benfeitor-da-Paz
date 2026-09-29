@@ -129,6 +129,8 @@ export interface ImportBackendReport {
   benfeitores?: number;
   benfeitorias?: number; // só as NOVAS (as que já existiam não contam)
   benfeitorias_confirmadas?: number; // existentes que passaram a "SIM 10%"
+  // Nome original do grupo guardado em membros_ano.grupo_nome (só quando o ano do cadastro foi informado)
+  grupo_nome_ano?: { ano: number; atualizados: number; sem_cadastro_no_ano: number };
   avisos: string[];
 }
 
