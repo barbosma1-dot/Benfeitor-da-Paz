@@ -91,6 +91,8 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
   const [erro, setErro] = useState<string | null>(null);
   const [arrastando, setArrastando] = useState(false);
   const [exportando, setExportando] = useState(false);
+  // Ano a que este cadastro de membros pertence ('auto' = ano mais comum das datas dos lançamentos).
+  const [anoCadastro, setAnoCadastro] = useState<string>('auto');
 
   const processarArquivo = useCallback(async (file: File) => {
     setErro(null);
@@ -112,6 +114,18 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         return;
       }
 
+      // Ano do cadastro: escolhido na tela ou, no automático, o ano mais comum das datas de recebimento.
+      let anoParaEnviar: number | undefined = anoCadastro === 'auto' ? undefined : Number(anoCadastro);
+      if (anoParaEnviar === undefined) {
+        const cont = new Map<number, number>();
+        for (const l of payload.lancamentos as any[]) {
+          const a = Number(String(l.data_recebimento || '').slice(0, 4));
+          if (a >= 2000 && a <= 2100) cont.set(a, (cont.get(a) || 0) + 1);
+        }
+        let melhor = 0;
+        cont.forEach((n, a) => { if (n > melhor) { melhor = n; anoParaEnviar = a; } });
+      }
+
       setEtapa('enviando');
       setEtapaLabel(
         `Gravando ${payload.grupos.length} grupos, ${payload.membros.length} membros, ${payload.lancamentos.length} lançamentos CB, ` +
@@ -121,7 +135,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       const res = await apiFetch('/api/importar-providencia', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ ...payload, ano_cadastro: anoParaEnviar })
       });
 
       if (!res.ok) {
@@ -137,7 +151,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       setErro(e?.message || 'Erro inesperado ao importar o arquivo.');
       setEtapa('erro');
     }
-  }, [apiFetch]);
+  }, [apiFetch, anoCadastro]);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -252,6 +266,20 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         </h2>
 
         {(etapa === 'ocioso' || etapa === 'erro') && (
+          <>
+          <div className="mb-3 flex items-center gap-2 text-sm text-gray-700">
+            <span>Ano deste cadastro:</span>
+            <select
+              value={anoCadastro}
+              onChange={(e) => setAnoCadastro(e.target.value)}
+              className="border border-gray-300 rounded-md px-2 py-1 bg-white"
+            >
+              <option value="auto">Automático (pelas datas)</option>
+              <option value="2024">2024</option>
+              <option value="2025">2025</option>
+              <option value="2026">2026</option>
+            </select>
+          </div>
           <label
             onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
             onDragLeave={() => setArrastando(false)}
@@ -264,6 +292,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
             <span className="text-sm text-gray-600">Arraste o arquivo .xlsx aqui ou clique para selecionar</span>
             <input type="file" accept=".xlsx" className="hidden" onChange={onSelecionarArquivo} />
           </label>
+          </>
         )}
 
         {(etapa === 'lendo' || etapa === 'enviando') && (
@@ -288,6 +317,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
                 Importação concluída: {relatorio.grupos} grupos e {relatorio.membros} membros atualizados; {relatorio.lancamentos} lançamentos CB novos;{' '}
                 {relatorio.benfeitores ?? 0} benfeitores atualizados; {relatorio.benfeitorias ?? 0} lançamentos de benfeitores novos
                 {(relatorio.benfeitorias_confirmadas ?? 0) > 0 && ` (mais ${relatorio.benfeitorias_confirmadas} confirmados como SIM 10%)`}.
+                {relatorio.grupo_nome_ano && ` Nome do grupo guardado para ${relatorio.grupo_nome_ano.atualizados} membros em ${relatorio.grupo_nome_ano.ano}${relatorio.grupo_nome_ano.sem_cadastro_no_ano > 0 ? ` (${relatorio.grupo_nome_ano.sem_cadastro_no_ano} sem cadastro nesse ano ficaram de fora)` : ''}.`}
               </span>
             </div>
 
