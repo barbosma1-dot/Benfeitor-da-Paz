@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, AlertCircle, ChevronDown, Target, RefreshCw, Church, Hammer, HeartHandshake, Wallet } from 'lucide-react';
+import FidelidadeGrupoPanel from './FidelidadeGrupoPanel';
 import {
   computeResumoSections,
   calcularDataReferencia,
@@ -33,7 +34,7 @@ const DESTAQUES: { titulo: string; label: string; icon: any; cor: string; barra:
 // Converte uma linha de membro (ou de membros_ano, já combinada com o membro) para o formato do motor do Resumo.
 const paraExportMembro = (m: any): ExportMembro => ({
   ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv, data_entrada: m.data_entrada,
-  tipo_membro: m.tipo_membro,
+  tipo_membro: m.tipo_membro, grupo_nome: m.grupo_nome || undefined,
   is_formador_comunitario: !!m.is_formador_comunitario, is_formador_assistente: !!m.is_formador_assistente,
   is_formador_pessoal: !!m.is_formador_pessoal, is_pastor_grupo: !!m.is_pastor_grupo,
   is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
@@ -321,6 +322,15 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           </p>
         )}
       </div>
+
+      {/* Fidelidade por grupo (mês de referência) */}
+      <FidelidadeGrupoPanel
+        membros={membros}
+        lancamentos={lancamentos}
+        ano={ano}
+        mes={mes}
+        nomeMes={MESES_LONGO[mes - 1]}
+      />
 
       {/* Todas as seções */}
       <div className="space-y-3">
