@@ -474,6 +474,27 @@ export class SupabaseDB {
     return data || [];
   }
 
+  /**
+   * Busca de membros no banco (função SQL `buscar_membros`: sem acento, sem
+   * diferenciar maiúsculas, trecho em qualquer parte do nome ou código, índice
+   * trigram). Devolve no máximo 50. O escopo de missão vem SEMPRE do backend
+   * (já validado pelo login); 'all' só chega aqui para super_admin.
+   */
+  public async buscarMembros(missaoId: MissaoFilter, termo: string, limite = 50): Promise<any[]> {
+    const ids = Array.isArray(missaoId)
+      ? missaoId.map(toUuid)
+      : (missaoId && missaoId !== 'all' ? [toUuid(missaoId)] : null);
+    if (Array.isArray(ids) && ids.length === 0) return [];
+    const { data, error } = await this.client.rpc('buscar_membros', {
+      p_missao_ids: ids,
+      p_termo: termo,
+      p_limite: Math.min(Math.max(limite, 1), 50),
+      p_offset: 0
+    });
+    if (error) throw error;
+    return data || [];
+  }
+
   public async getNotificacoes(missaoId: MissaoFilter): Promise<NotificacaoPendente[]> {
     let query = this.client.from('notificacoes_pendentes').select('*');
     query = applyMissaoFilter(query, missaoId);
