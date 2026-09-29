@@ -817,8 +817,24 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         ...lancamentosValidados.issues.map(i => `Lançamento (item ${i.linha + 1} do lote): ${i.mensagem}`)
       );
 
-      // 1. Grupos
-      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, gruposValidados.validos);
+      // Ano do cadastro deste arquivo (a tela envia; sem ele, assume o ano atual).
+      const anoCadastro = Number.isInteger(Number(body.ano_cadastro)) && Number(body.ano_cadastro) >= 2000 && Number(body.ano_cadastro) <= 2100
+        ? Number(body.ano_cadastro)
+        : new Date().getFullYear();
+
+      // Proteção: esta importação regrava o cadastro ATUAL de membros (membros_obra). Um arquivo de
+      // ano anterior ao mais recente já cadastrado (ex.: 2024 ou 2025) sobrescreveria o cadastro de 2026.
+      const anoMaisRecente = await db.getAnoMaisRecenteMembros(targetMissaoId);
+      if (anoMaisRecente !== null && anoCadastro < anoMaisRecente) {
+        return new Response(JSON.stringify({
+          erro: `Este arquivo é de ${anoCadastro}, mas o cadastro mais recente é ${anoMaisRecente}. ` +
+                `Importar por aqui sobrescreveria o cadastro atual. Nada foi gravado. ` +
+                `Para anos anteriores, o cadastro por ano é preenchido à parte.`
+        }), { status: 400, headers });
+      }
+
+      // 1. Grupos (por ano)
+      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, gruposValidados.validos, anoCadastro);
       relatorio.grupos = mapaGrupos.size;
 
       // 2. Membros (resolvendo grupo_id por fuzzy match simples contra os grupos importados)
@@ -843,8 +859,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       // 2b. Nome original do grupo (texto da planilha) -> membros_ano.grupo_nome do ano informado.
       // Não altera grupo_id: é só para não perder a informação de quem está em grupo não cadastrado.
-      const anoCadastro = Number(body.ano_cadastro);
-      if (Number.isInteger(anoCadastro) && anoCadastro >= 2000 && anoCadastro <= 2100) {
+      if (Number.isInteger(anoCadastro)) {
         const grupoPorRef = new Map<string, string>();
         const grupoPorNome = new Map<string, string>();
         for (const m of membrosValidados.validos as any[]) {
