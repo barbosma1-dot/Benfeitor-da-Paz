@@ -15,6 +15,7 @@
  * lançamentos CB -> benfeitores -> benfeitorias).
  */
 import * as XLSX from 'xlsx';
+import type { AvisoAgrupado } from '../avisosImportacao';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
   ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema
@@ -131,7 +132,12 @@ export interface ImportBackendReport {
   benfeitorias_confirmadas?: number; // existentes que passaram a "SIM 10%"
   // Nome original do grupo guardado em membros_ano.grupo_nome (só quando o ano do cadastro foi informado)
   grupo_nome_ano?: { ano: number; atualizados: number; sem_cadastro_no_ano: number };
+  /** Todos os avisos em texto compacto (uma linha por grupo). Clientes novos preferem os campos abaixo. */
   avisos: string[];
+  /** Avisos repetidos agrupados por tipo e por grupo/nome, com contagem e exemplos. */
+  avisos_agrupados?: AvisoAgrupado[];
+  /** Avisos que não entram no agrupamento (ex.: benfeitores), em texto. */
+  avisos_outros?: string[];
 }
 
 // ============================================================================
