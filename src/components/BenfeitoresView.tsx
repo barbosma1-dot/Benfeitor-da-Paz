@@ -948,8 +948,8 @@ export default function BenfeitoresView({
       {/* ========================================== */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 font-sans animate-fade-in">
-          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden animate-scale-up">
-            <div className="p-4 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden animate-scale-up flex flex-col max-h-[calc(100dvh-2rem)]">
+            <div className="p-4 bg-gray-50 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
               <h3 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-yellow-500" />
                 {editingBenfeitor ? 'Editar Cadastro de Benfeitor' : 'Cadastrar Novo Benfeitor'}
@@ -959,7 +959,7 @@ export default function BenfeitoresView({
               </button>
             </div>
 
-            <form onSubmit={handleFormSubmit} className="p-5 space-y-4">
+            <form onSubmit={handleFormSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
               
               {/* Nome e Foto */}
               <div className="flex flex-col sm:flex-row items-center gap-4">
@@ -1087,7 +1087,7 @@ export default function BenfeitoresView({
               </div>
 
               {/* Botões do Formulário */}
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100 flex-shrink-0">
+              <div className="flex justify-end gap-2 pt-3 pb-1 border-t border-gray-100 flex-shrink-0 sticky bottom-0 bg-white -mb-1">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
