@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, AlertCircle, ChevronDown, Target, RefreshCw, Church, Hammer, HeartHandshake, Wallet } from 'lucide-react';
 import {
   computeResumoSections,
+  calcularDataReferencia,
+  CriterioMes,
   ResumoSection,
   ExportMembro,
   ExportLancamento,
@@ -52,6 +54,7 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
   const [benfeitores, setBenfeitores] = useState<ExportBenfeitor[] | undefined>();
   const [benfeitorias, setBenfeitorias] = useState<ExportBenfeitoria[] | undefined>();
   const [metas, setMetas] = useState<Record<string, number>>({});
+  const [criterio, setCriterio] = useState<CriterioMes>('data');
   const [abertas, setAbertas] = useState<Record<string, boolean>>({});
 
   const apiFetch = useCallback(
@@ -85,6 +88,7 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           return {
             membro_ref_externo_id: membro?.ref_externo_id,
             data_recebimento: l.data_recebimento,
+            data_referencia: calcularDataReferencia(l.data_recebimento, l.competencia, l.observacao),
             valor_10: Number(l.valor_10 || 0),
             valor_5: Number(l.valor_5 || 0),
             mensagem_enviada: false
@@ -99,6 +103,7 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
         setBenfeitorias(
           bfRaw.map((d: any) => ({
             benfeitor_id: d.benfeitor_id, data: d.data,
+            data_referencia: d.competencia ? String(d.competencia).slice(0, 10) : d.data,
             valor: d.valor !== undefined && d.valor !== null ? Number(d.valor) : undefined,
             confirmado_10: !!d.confirmado_10
           }))
@@ -162,14 +167,17 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
 
   const anosDisponiveis = useMemo(() => {
     const s = new Set<number>([anoAtual]);
-    for (const l of lancamentos) { const a = Number((l.data_recebimento || '').slice(0, 4)); if (a) s.add(a); }
+    for (const l of lancamentos) {
+      const a = Number((l.data_recebimento || '').slice(0, 4)); if (a) s.add(a);
+      const r = Number((l.data_referencia || '').slice(0, 4)); if (r) s.add(r);
+    }
     for (const b of benfeitorias || []) { const a = Number((b.data || '').slice(0, 4)); if (a) s.add(a); }
     return Array.from(s).sort((a, b) => b - a);
   }, [lancamentos, benfeitorias, anoAtual]);
 
   const resumo = useMemo(
-    () => computeResumoSections(membros, lancamentos, ano, metas, benfeitores, benfeitorias),
-    [membros, lancamentos, ano, metas, benfeitores, benfeitorias]
+    () => computeResumoSections(membros, lancamentos, ano, metas, benfeitores, benfeitorias, criterio),
+    [membros, lancamentos, ano, metas, benfeitores, benfeitorias, criterio]
   );
 
   const temMetas = Object.values(metas).some(v => Number(v) > 0);
@@ -219,6 +227,25 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           >
             <RefreshCw className="w-3.5 h-3.5" /> Atualizar
           </button>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold uppercase tracking-wider text-gray-400">Valores em R$ por</label>
+          <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-1 rounded-xl">
+            {([['data', 'Data de recebimento'], ['referencia', 'Mês de referência']] as [CriterioMes, string][]).map(([k, nome]) => (
+              <button
+                key={k}
+                onClick={() => setCriterio(k)}
+                className={`text-xs font-semibold px-2 py-2 rounded-lg transition-colors cursor-pointer ${
+                  criterio === k ? 'bg-neutral-900 text-white' : 'text-gray-500 hover:bg-gray-100'
+                }`}
+              >
+                {nome}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-snug text-gray-400">
+            Partilhas e % de fidelidade sempre usam o mês de referência.
+          </p>
         </div>
         <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
           {MESES_CURTO.map((nome, i) => {
