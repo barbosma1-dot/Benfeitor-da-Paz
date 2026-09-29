@@ -821,6 +821,79 @@ function ehNoMes(dataStr: string | undefined | null, ano: number, mes: number): 
   return Number(dataStr.slice(0, 4)) === ano && Number(dataStr.slice(5, 7)) === mes;
 }
 
+export interface FidelidadeGrupoLinha {
+  /** Nome do grupo no cadastro do ano; "Sem grupo" para quem não tem grupo. */
+  grupo: string;
+  semGrupo: boolean;
+  /** Membros ativos no mês (base). */
+  qtd: number;
+  qtdPartilhas: number;
+  percPartilha: number;
+  /** Nomes de quem NÃO partilhou no mês, em ordem alfabética. */
+  naoPartilharam: string[];
+}
+
+export interface FidelidadeGrupoResultado {
+  total: { qtd: number; qtdPartilhas: number; percPartilha: number };
+  /** Ordem alfabética; "Sem grupo" por último. Grupos sem membros ativos no mês não aparecem. */
+  grupos: FidelidadeGrupoLinha[];
+}
+
+/** Fidelidade (% de partilha) por grupo em um mês.
+ * - Base: membros ativos no mês, no grupo do ANO (membros_ano.grupo_nome), sem "grupo de difusão".
+ * - Partilhou: tem ao menos um lançamento CB (10% ou 5%, valor > 0) cujo MÊS DE REFERÊNCIA é o mês
+ *   pedido — nunca a data de recebimento (mesma regra do Resumo). */
+export function computeFidelidadePorGrupo(
+  membros: ExportMembro[],
+  lancamentos: ExportLancamento[],
+  ano: number,
+  mes: number
+): FidelidadeGrupoResultado {
+  const fimDoMes = new Date(ano, mes, 0);
+
+  const partilharam = new Set<string>();
+  for (const l of lancamentos) {
+    if (!l.data_recebimento) continue;
+    const dRef = l.data_referencia || l.data_recebimento;
+    if (!ehNoMes(dRef, ano, mes)) continue;
+    if (!(l.valor_10 > 0) && !(l.valor_5 > 0)) continue;
+    const ref = normalizeRefIdLocal(l.membro_ref_externo_id);
+    if (ref) partilharam.add(ref);
+  }
+
+  const mapa = new Map<string, FidelidadeGrupoLinha>();
+  let totalQtd = 0;
+  let totalPart = 0;
+  for (const m of membros) {
+    if (m.grupo_difusao || !membroAtivoNoMes(m, fimDoMes)) continue;
+    const nomeGrupo = (m.grupo_nome || '').replace(/\s+/g, ' ').trim();
+    const semGrupo = !nomeGrupo || /^sem grupo$/i.test(nomeGrupo);
+    const chave = semGrupo ? '' : nomeGrupo;
+    let linha = mapa.get(chave);
+    if (!linha) {
+      linha = { grupo: semGrupo ? 'Sem grupo' : nomeGrupo, semGrupo, qtd: 0, qtdPartilhas: 0, percPartilha: 0, naoPartilharam: [] };
+      mapa.set(chave, linha);
+    }
+    const ref = normalizeRefIdLocal(m.ref_externo_id);
+    const partilhou = !!ref && partilharam.has(ref);
+    linha.qtd++;
+    totalQtd++;
+    if (partilhou) { linha.qtdPartilhas++; totalPart++; } else { linha.naoPartilharam.push(m.nome); }
+  }
+
+  const grupos = Array.from(mapa.values());
+  for (const g of grupos) {
+    g.percPartilha = g.qtd > 0 ? g.qtdPartilhas / g.qtd : 0;
+    g.naoPartilharam.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+  grupos.sort((a, b) => {
+    if (a.semGrupo !== b.semGrupo) return a.semGrupo ? 1 : -1;
+    return a.grupo.localeCompare(b.grupo, 'pt-BR');
+  });
+
+  return { total: { qtd: totalQtd, qtdPartilhas: totalPart, percPartilha: totalQtd > 0 ? totalPart / totalQtd : 0 }, grupos };
+}
+
 export function computeBenfeitorDaPazSection(
   benfeitores: ExportBenfeitor[],
   benfeitorias: ExportBenfeitoria[],
