@@ -28,6 +28,13 @@ interface BenfeitoresViewProps {
   onAddOracao: (data: any) => Promise<void>;
 }
 
+// Formata 'YYYY-MM-DD' (ou ISO com hora) sem passar por new Date(), que interpreta
+// data sem hora como UTC e mostra um dia a menos no fuso do Brasil.
+function formatarDataISO(v: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
+}
+
 export default function BenfeitoresView({
   benfeitores,
   tipos,
@@ -417,7 +424,7 @@ export default function BenfeitoresView({
             filteredBenfeitores.map(b => {
               const isSelected = b.id === selectedBenfeitorId;
               const dNascimento = b.data_nascimento 
-                ? new Date(b.data_nascimento).toLocaleDateString('pt-BR') 
+                ? formatarDataISO(b.data_nascimento) 
                 : 'Não cadastrado';
 
               return (
