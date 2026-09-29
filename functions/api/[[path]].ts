@@ -841,6 +841,29 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       const membrosResultado = await db.upsertMembrosBatch(targetMissaoId, membrosComGrupo);
       relatorio.membros = membrosResultado.length;
 
+      // 2b. Nome original do grupo (texto da planilha) -> membros_ano.grupo_nome do ano informado.
+      // Não altera grupo_id: é só para não perder a informação de quem está em grupo não cadastrado.
+      const anoCadastro = Number(body.ano_cadastro);
+      if (Number.isInteger(anoCadastro) && anoCadastro >= 2000 && anoCadastro <= 2100) {
+        const grupoPorRef = new Map<string, string>();
+        const grupoPorNome = new Map<string, string>();
+        for (const m of membrosValidados.validos as any[]) {
+          const g = m.grupo_nome ? String(m.grupo_nome).trim() : '';
+          if (!g) continue;
+          const rk = normalizeRefId(m.ref_externo_id);
+          if (rk) grupoPorRef.set(rk, g);
+          else grupoPorNome.set(String(m.nome).trim().toLowerCase(), g);
+        }
+        const itens: { membro_id: string; grupo_nome: string }[] = [];
+        for (const r of membrosResultado) {
+          const rk = normalizeRefId(r.refExternoId);
+          const g = (rk && grupoPorRef.get(rk)) || grupoPorNome.get(r.nome.trim().toLowerCase());
+          if (g) itens.push({ membro_id: r.id, grupo_nome: g });
+        }
+        const g = await db.gravarGrupoNomeAno(targetMissaoId, anoCadastro, itens);
+        relatorio.grupo_nome_ano = { ano: anoCadastro, atualizados: g.atualizados, sem_cadastro_no_ano: g.semCadastroNoAno };
+      }
+
       // 3. Lançamentos CB (resolvendo membro_id por ref_externo_id/nome; fallback membro_nome_bruto)
       // Normaliza o ID igual ao Cadastro de Membros: "03" (como aparece em
       // "Lançamento CB") e "3" (como aparece em "Cadastro de Membros") têm
