@@ -825,6 +825,17 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
     // MEMBROS DA OBRA
     if (entity === 'membros') {
+      // Busca por trecho (typeahead): GET /api/membros/busca?q=maria
+      if (id === 'busca' && method === 'GET') {
+        const q = (url.searchParams.get('q') || '').trim();
+        // Valida o termo: mínimo 2, máximo 60 caracteres (letras, números, espaço, . ' -)
+        if (q.length < 2 || q.length > 60 || !/^[\p{L}\p{N} .'\-]+$/u.test(q)) {
+          return new Response(JSON.stringify([]), { headers });
+        }
+        const resultados = await db.buscarMembros(missaoFilter, q, 50);
+        return new Response(JSON.stringify(resultados), { headers });
+      }
+
       if (!id && method === 'GET') {
         const list = await db.getMembros(missaoFilter);
         return new Response(JSON.stringify(list), { headers });
