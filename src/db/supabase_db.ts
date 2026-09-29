@@ -355,13 +355,48 @@ export class SupabaseDB {
     }
   }
 
+  // === MÍDIA PRIVADA (fotos e áudios) ===
+  // Os buckets são PRIVADOS. No banco guardamos apenas o CAMINHO do objeto
+  // (ex.: "foto_<uuid>.png"); ao devolver ao navegador, trocamos por URL assinada
+  // com validade curta. Valores que já são URL (http/https) ou caminho absoluto
+  // ("/...", usado nos dados de exemplo) passam sem alteração.
+  private static readonly MIDIA_TTL_SEGUNDOS = 3600;
+
+  private static ehCaminhoDeStorage(valor: any): valor is string {
+    return typeof valor === 'string' && valor.length > 0 && !/^https?:\/\//i.test(valor) && !valor.startsWith('/');
+  }
+
+  private async assinarCampoMidia(rows: any[], campo: string, bucket: string): Promise<any[]> {
+    const caminhos = Array.from(new Set(rows.map(r => r[campo]).filter(v => SupabaseDB.ehCaminhoDeStorage(v)))) as string[];
+    if (caminhos.length === 0) return rows;
+    const { data, error } = await this.client.storage.from(bucket).createSignedUrls(caminhos, SupabaseDB.MIDIA_TTL_SEGUNDOS);
+    if (error) throw error;
+    const mapa = new Map<string, string>();
+    for (const item of data || []) {
+      if (item.path && item.signedUrl && !item.error) mapa.set(item.path, item.signedUrl);
+    }
+    return rows.map(r => {
+      const v = r[campo];
+      if (!SupabaseDB.ehCaminhoDeStorage(v)) return r;
+      return { ...r, [campo]: mapa.get(v) ?? null };
+    });
+  }
+
+  private async assinarBenfeitores(rows: Benfeitor[]): Promise<Benfeitor[]> {
+    return (await this.assinarCampoMidia(rows, 'foto_url', 'fotos-benfeitores')) as Benfeitor[];
+  }
+
+  private async assinarInteracoes(rows: Interacao[]): Promise<Interacao[]> {
+    return (await this.assinarCampoMidia(rows, 'audio_url', 'audios-ligacoes')) as Interacao[];
+  }
+
   // === SCOPED GETTERS ===
   public async getBenfeitores(missaoId: MissaoFilter): Promise<Benfeitor[]> {
     let query = this.client.from('benfeitores').select('*');
     query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('nome', { ascending: true });
     if (error) throw error;
-    return data || [];
+    return this.assinarBenfeitores(data || []);
   }
 
   public async getTipos(): Promise<TipoBenfeitoria[]> {
@@ -412,7 +447,7 @@ export class SupabaseDB {
     query = applyMissaoFilter(query, missaoId);
     const { data, error } = await query.order('data', { ascending: false });
     if (error) throw error;
-    return data || [];
+    return this.assinarInteracoes(data || []);
   }
 
   public async getOracoes(missaoId: MissaoFilter): Promise<Oracao[]> {
@@ -491,7 +526,7 @@ export class SupabaseDB {
 
     if (error) throw error;
     await this.gerarNotificacoesAniversario(missaoId);
-    return data;
+    return (await this.assinarBenfeitores([data]))[0];
   }
 
   public async updateBenfeitor(id: string, updates: Partial<Benfeitor>): Promise<Benfeitor> {
@@ -507,7 +542,7 @@ export class SupabaseDB {
       .single();
 
     if (error) throw error;
-    return data;
+    return (await this.assinarBenfeitores([data]))[0];
   }
 
   public async deleteBenfeitor(id: string): Promise<void> {
@@ -576,7 +611,7 @@ export class SupabaseDB {
     }]).select().single();
 
     if (error) throw error;
-    return data;
+    return (await this.assinarInteracoes([data]))[0];
   }
 
   public async updateInteracao(id: string, updates: Partial<Interacao>): Promise<Interacao> {
@@ -1704,64 +1739,50 @@ export class SupabaseDB {
   }
 
   // === UPLOADS PARA SUPABASE STORAGE ===
+  // Uploads para buckets PRIVADOS. Retornam o CAMINHO do objeto (não uma URL):
+  // é o que fica salvo no banco; as URLs assinadas são geradas na leitura.
+  private static readonly FOTO_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic'];
+  private static readonly AUDIO_EXTS = ['mpeg', 'mp3', 'mp4', 'm4a', 'wav', 'ogg', 'webm', 'aac'];
+  private static readonly FOTO_MAX_BYTES = 5 * 1024 * 1024;
+  private static readonly AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+
+  private decodificarBase64(base64Data: string): Uint8Array {
+    const raw = atob(base64Data);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  }
+
   public async uploadFoto(base64WithHeader: string): Promise<string> {
     const match = base64WithHeader.match(/^data:image\/(\w+);base64,(.+)$/);
     if (!match) throw new Error('Formato de imagem inválido');
-    const ext = match[1];
-    const base64Data = match[2];
-    const fileName = `foto_${Date.now()}.${ext}`;
-    
-    // Decodificação Base64 portátil para Uint8Array
-    const raw = atob(base64Data);
-    const fileData = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      fileData[i] = raw.charCodeAt(i);
-    }
-    
+    const ext = match[1].toLowerCase();
+    if (!SupabaseDB.FOTO_EXTS.includes(ext)) throw new Error('Tipo de imagem não permitido');
+    const fileData = this.decodificarBase64(match[2]);
+    if (fileData.length > SupabaseDB.FOTO_MAX_BYTES) throw new Error('Imagem maior que 5 MB');
+    const fileName = `foto_${crypto.randomUUID()}.${ext}`;
+
     const { error } = await this.client.storage
       .from('fotos-benfeitores')
-      .upload(fileName, fileData, {
-        contentType: `image/${ext}`,
-        upsert: true
-      });
-      
+      .upload(fileName, fileData, { contentType: `image/${ext}`, upsert: false });
     if (error) throw error;
-    
-    const { data: { publicUrl } } = this.client.storage
-      .from('fotos-benfeitores')
-      .getPublicUrl(fileName);
-      
-    return publicUrl;
+    return fileName;
   }
-  
+
   public async uploadAudio(base64WithHeader: string): Promise<string> {
     const match = base64WithHeader.match(/^data:audio\/(\w+);base64,(.+)$/);
     if (!match) throw new Error('Formato de áudio inválido');
-    const ext = match[1];
-    const base64Data = match[2];
-    const fileName = `audio_${Date.now()}.${ext}`;
-    
-    // Decodificação Base64 portátil para Uint8Array
-    const raw = atob(base64Data);
-    const fileData = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      fileData[i] = raw.charCodeAt(i);
-    }
-    
+    const ext = match[1].toLowerCase();
+    if (!SupabaseDB.AUDIO_EXTS.includes(ext)) throw new Error('Tipo de áudio não permitido');
+    const fileData = this.decodificarBase64(match[2]);
+    if (fileData.length > SupabaseDB.AUDIO_MAX_BYTES) throw new Error('Áudio maior que 25 MB');
+    const fileName = `audio_${crypto.randomUUID()}.${ext}`;
+
     const { error } = await this.client.storage
       .from('audios-ligacoes')
-      .upload(fileName, fileData, {
-        contentType: `audio/${ext}`,
-        upsert: true
-      });
-      
+      .upload(fileName, fileData, { contentType: `audio/${ext}`, upsert: false });
     if (error) throw error;
-    
-    const { data: { publicUrl } } = this.client.storage
-      .from('audios-ligacoes')
-      .getPublicUrl(fileName);
-      
-    return publicUrl;
+    return fileName;
   }
 
   // === CONFIGURAÇÕES ===
