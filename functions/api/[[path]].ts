@@ -1,4 +1,5 @@
 import { SupabaseDB, normalizeRefId, toUuid } from '../../src/db/supabase_db';
+import { ColetorAvisos } from '../../src/utils/avisosImportacao';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
   ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema, validarLote
@@ -802,6 +803,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         benfeitores: 0, benfeitorias: 0, benfeitorias_confirmadas: 0,
         avisos: [] as string[]
       };
+      // Avisos repetidos (ex.: ~160 membros com grupo fora do cadastro) são agrupados por tipo e por grupo/nome.
+      const coletor = new ColetorAvisos();
+      const avisosOutros: string[] = [];
 
       if (!Array.isArray(body?.grupos) || !Array.isArray(body?.membros) || !Array.isArray(body?.lancamentos)) {
         return new Response(JSON.stringify({
@@ -818,11 +822,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       const gruposValidados = validarLote(ImportGrupoRowSchema, body.grupos);
       const membrosValidados = validarLote(ImportMembroRowSchema, body.membros);
       const lancamentosValidados = validarLote(ImportLancamentoRowSchema, body.lancamentos);
-      relatorio.avisos.push(
-        ...gruposValidados.issues.map(i => `Grupo (item ${i.linha + 1} do lote): ${i.mensagem}`),
-        ...membrosValidados.issues.map(i => `Membro (item ${i.linha + 1} do lote): ${i.mensagem}`),
-        ...lancamentosValidados.issues.map(i => `Lançamento (item ${i.linha + 1} do lote): ${i.mensagem}`)
-      );
+      for (const i of gruposValidados.issues) coletor.add('dado_grupo', 'Grupos com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
+      for (const i of membrosValidados.issues) coletor.add('dado_membro', 'Membros com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
+      for (const i of lancamentosValidados.issues) coletor.add('dado_lancamento', 'Lançamentos com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
 
       // Ano do cadastro deste arquivo (a tela envia; sem ele, assume o ano atual).
       const anoCadastro = Number.isInteger(Number(body.ano_cadastro)) && Number(body.ano_cadastro) >= 2000 && Number(body.ano_cadastro) <= 2100
@@ -856,7 +858,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
               if (nomeGrupo.includes(chave) || chave.includes(nomeGrupo)) { grupo_id = gid; break; }
             }
           }
-          if (!grupo_id) relatorio.avisos.push(`Membro "${m.nome}": grupo "${m.grupo_nome}" não encontrado.`);
+          if (!grupo_id) coletor.add('grupo_nao_encontrado', 'Membros cujo grupo não está no "Cadastro de Grupos"', String(m.grupo_nome), m.nome);
         }
         const { grupo_nome, ...resto } = m;
         return { ...resto, grupo_id };
@@ -919,7 +921,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         } else if (l.membro_nome_bruto && porNome.has(String(l.membro_nome_bruto).trim().toLowerCase())) {
           membro_id = porNome.get(String(l.membro_nome_bruto).trim().toLowerCase());
         }
-        if (!membro_id) relatorio.avisos.push(`Lançamento "${l.membro_nome_bruto || l.membro_ref_externo_id || '(sem identificação)'}": membro não encontrado, gravado como texto bruto.`);
+        if (!membro_id) coletor.add('lancamento_sem_membro', 'Lançamentos sem membro correspondente (gravados como texto bruto)', String(l.membro_nome_bruto || l.membro_ref_externo_id || '(sem identificação)'), l.data_recebimento || undefined);
         return {
           membro_id,
           membro_nome_bruto: membro_id ? undefined : (l.membro_nome_bruto || l.membro_ref_externo_id),
@@ -944,11 +946,11 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         // Avisos agrupados (uma linha por tipo), não um por item.
         if (benfeitoresValidados.issues.length > 0) {
           const i = benfeitoresValidados.issues[0];
-          relatorio.avisos.push(`Benfeitores: ${benfeitoresValidados.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+          avisosOutros.push(`Benfeitores: ${benfeitoresValidados.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
         }
         if (benfeitoriasValidadas.issues.length > 0) {
           const i = benfeitoriasValidadas.issues[0];
-          relatorio.avisos.push(`Lançamentos de benfeitores: ${benfeitoriasValidadas.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+          avisosOutros.push(`Lançamentos de benfeitores: ${benfeitoriasValidadas.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
         }
 
         const relBenf = await db.importarBenfeitoresProvidencia(
@@ -957,8 +959,13 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         relatorio.benfeitores = relBenf.benfeitores;
         relatorio.benfeitorias = relBenf.benfeitorias;
         relatorio.benfeitorias_confirmadas = relBenf.benfeitorias_confirmadas;
-        relatorio.avisos.push(...relBenf.avisos);
+        avisosOutros.push(...relBenf.avisos);
       }
+
+      // Monta os avisos: estruturados/agrupados (telas novas) + texto compacto (clientes antigos).
+      relatorio.avisos_agrupados = coletor.agrupados();
+      relatorio.avisos_outros = avisosOutros;
+      relatorio.avisos = [...coletor.linhas(), ...avisosOutros];
 
       return new Response(JSON.stringify(relatorio), { status: 201, headers });
     }
