@@ -537,6 +537,110 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
 }
 
 // ============================================================================
+// Busca de membros (typeahead) — consulta o banco via /api/membros/busca.
+// Debounce de 250 ms, cancela a requisição anterior e ignora respostas fora
+// de ordem. Reutilizável em qualquer tela que precise escolher um membro.
+// ============================================================================
+
+export interface MembroBuscaItem { id: string; nome: string; ref_externo_id?: string | null; situacao?: string | null; }
+
+export function MembroBusca({
+  apiFetch, selecionado, onSelecionar
+}: {
+  apiFetch: (url: string, options?: RequestInit) => Promise<Response>;
+  selecionado: { id: string; nome: string } | null;
+  onSelecionar: (m: MembroBuscaItem | null) => void;
+}) {
+  const [termo, setTermo] = useState('');
+  const [resultados, setResultados] = useState<MembroBuscaItem[]>([]);
+  const [buscando, setBuscando] = useState(false);
+  const [erroBusca, setErroBusca] = useState<string | null>(null);
+  const [aberto, setAberto] = useState(false);
+  const seq = React.useRef(0);              // número da última busca disparada
+  const controlador = React.useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const t = termo.trim();
+    if (t.length < 2) {
+      controlador.current?.abort();
+      seq.current++;                        // invalida qualquer resposta em voo
+      setResultados([]); setBuscando(false); setErroBusca(null);
+      return;
+    }
+    setBuscando(true);
+    const espera = setTimeout(async () => {
+      controlador.current?.abort();
+      const ctrl = new AbortController();
+      controlador.current = ctrl;
+      const minha = ++seq.current;
+      try {
+        const res = await apiFetch(`/api/membros/busca?q=${encodeURIComponent(t)}`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const dados = await res.json();
+        if (minha !== seq.current) return;  // resposta antiga: descarta
+        setResultados(Array.isArray(dados) ? dados : []);
+        setErroBusca(null);
+      } catch (e: any) {
+        if (e?.name === 'AbortError' || minha !== seq.current) return;
+        setErroBusca('Não foi possível buscar. Tente novamente.');
+        setResultados([]);
+      } finally {
+        if (minha === seq.current) setBuscando(false);
+      }
+    }, 250);
+    return () => clearTimeout(espera);
+  }, [termo, apiFetch]);
+
+  useEffect(() => () => controlador.current?.abort(), []);
+
+  if (selecionado) {
+    return (
+      <div className="flex items-center justify-between gap-2 border border-gray-300 rounded-lg px-3 py-2 bg-amber-50/40">
+        <span className="text-sm font-medium text-gray-800 truncate">{selecionado.nome}</span>
+        <button type="button" onClick={() => { onSelecionar(null); setTermo(''); setAberto(true); }} className="text-gray-400 hover:text-gray-600 flex-shrink-0" title="Trocar membro">
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <input
+        value={termo}
+        onChange={e => { setTermo(e.target.value); setAberto(true); }}
+        onFocus={() => setAberto(true)}
+        placeholder="Digite o nome ou o código do membro..."
+        className="input"
+        style={{ paddingLeft: '2.25rem' }}
+        autoComplete="off"
+      />
+      {aberto && termo.trim().length >= 2 && (
+        <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-lg max-h-60 overflow-y-auto">
+          {buscando && <div className="px-3 py-2 text-xs text-gray-400 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Buscando...</div>}
+          {erroBusca && <div className="px-3 py-2 text-xs text-red-600">{erroBusca}</div>}
+          {!buscando && !erroBusca && resultados.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">Nenhum membro encontrado.</div>}
+          {resultados.map(m => (
+            <button
+              type="button" key={m.id}
+              onClick={() => { onSelecionar(m); setAberto(false); setTermo(''); setResultados([]); }}
+              className="w-full text-left px-3 py-2 text-sm hover:bg-amber-50 flex items-center justify-between gap-2"
+            >
+              <span className="truncate text-gray-800">{m.nome}</span>
+              <span className="text-[11px] text-gray-400 flex-shrink-0">
+                {m.ref_externo_id ? `#${m.ref_externo_id}` : ''}{m.situacao === 'inativo' ? ' · inativo' : ''}
+              </span>
+            </button>
+          ))}
+          {resultados.length >= 50 && <div className="px-3 py-1.5 text-[11px] text-gray-400 border-t border-gray-100">Mostrando os 50 primeiros. Digite mais letras para refinar.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
 // Aba 3 — Gestão manual de Lançamentos CB
 // ============================================================================
 
@@ -558,6 +662,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
   const [form, setForm] = useState<typeof LANCAMENTO_VAZIO>(LANCAMENTO_VAZIO);
   const [salvando, setSalvando] = useState(false);
   const [excluindoId, setExcluindoId] = useState<string | null>(null);
+  const [membroEscolhidoNome, setMembroEscolhidoNome] = useState('');
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -580,11 +685,11 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
   useEffect(() => { carregar(); }, [carregar]);
 
   const membroPorId = useMemo(() => new Map(membros.map(m => [m.id, m])), [membros]);
-  const membrosOrdenados = useMemo(() => [...membros].sort((a, b) => (a.nome || '').localeCompare(b.nome || '')), [membros]);
 
-  const abrirNovo = () => { setEditando(null); setForm(LANCAMENTO_VAZIO); setModalAberto(true); };
+  const abrirNovo = () => { setEditando(null); setMembroEscolhidoNome(''); setForm(LANCAMENTO_VAZIO); setModalAberto(true); };
   const abrirEdicao = (l: LancamentoCB) => {
     setEditando(l);
+    setMembroEscolhidoNome('');
     setForm({
       membro_id: l.membro_id || '', membro_nome_bruto: l.membro_nome_bruto || '',
       data_recebimento: l.data_recebimento || '', disponivel: l.disponivel || '',
@@ -736,10 +841,11 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
 
             <div className="space-y-3">
               <Campo label="Membro cadastrado">
-                <select value={form.membro_id} onChange={e => setForm({ ...form, membro_id: e.target.value })} className="input">
-                  <option value="">— Selecionar do cadastro —</option>
-                  {membrosOrdenados.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
-                </select>
+                <MembroBusca
+                  apiFetch={apiFetch}
+                  selecionado={form.membro_id ? { id: form.membro_id, nome: membroEscolhidoNome || membroPorId.get(form.membro_id)?.nome || 'Membro selecionado' } : null}
+                  onSelecionar={m => { setMembroEscolhidoNome(m?.nome || ''); setForm({ ...form, membro_id: m?.id || '' }); }}
+                />
               </Campo>
               {!form.membro_id && (
                 <Campo label="Ou nome (se membro não está cadastrado)">
