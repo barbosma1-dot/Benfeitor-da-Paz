@@ -38,7 +38,39 @@ export default function App() {
   // Estados de Navegação
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
   const [selectedBenfeitorId, setSelectedBenfeitorId] = useState<string | null>(null);
+
+  // Botão Voltar do Android/navegador: cada nível aberto (aba, detalhe do benfeitor,
+  // menu) vira UMA entrada de histórico; voltar desfaz um nível. Sem histórico infinito.
+  const navPushedRef = useRef(0);
+  const navIgnoreRef = useRef(0);
+  const navDepth = (activeTab !== 'dashboard' ? 1 : 0)
+    + (activeTab === 'benfeitores' && selectedBenfeitorId ? 1 : 0)
+    + (isMobileMenuOpen ? 1 : 0);
+  useEffect(() => {
+    while (navPushedRef.current < navDepth) {
+      window.history.pushState({ bp: navPushedRef.current + 1 }, '');
+      navPushedRef.current += 1;
+    }
+    if (navPushedRef.current > navDepth) {
+      const extra = navPushedRef.current - navDepth;
+      navPushedRef.current = navDepth;
+      navIgnoreRef.current += 1;
+      window.history.go(-extra);
+    }
+  }, [navDepth]);
+  useEffect(() => {
+    const onPop = () => {
+      if (navIgnoreRef.current > 0) { navIgnoreRef.current -= 1; return; }
+      navPushedRef.current = Math.max(0, navPushedRef.current - 1);
+      if (isMobileMenuOpen) setIsMobileMenuOpen(false);
+      else if (activeTab === 'benfeitores' && selectedBenfeitorId) setSelectedBenfeitorId(null);
+      else if (activeTab !== 'dashboard') setActiveTab('dashboard');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [isMobileMenuOpen, activeTab, selectedBenfeitorId]);
 
   // Estados de Autenticação e Multi-tenant
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -791,7 +823,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen bg-[#FDFBF7] text-gray-800 overflow-hidden font-sans">
+    <div className="flex h-dvh bg-[#FDFBF7] text-gray-800 overflow-hidden font-sans">
       
       {/* SIDEBAR PARA DESKTOP */}
       <aside id="desktop-sidebar" className="hidden lg:flex lg:flex-col lg:w-72 bg-neutral-900 text-neutral-100 flex-shrink-0 h-full border-r border-neutral-800 relative z-20">
