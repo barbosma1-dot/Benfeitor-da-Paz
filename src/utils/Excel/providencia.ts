@@ -791,7 +791,9 @@ const MESES_NOME: Record<string, number> = {
 
 /** Mês de referência de um lançamento CB, em YYYY-MM-01:
  * 1) a competência, quando preenchida;
- * 2) senão, o "Ref.: <mês>" da observação (mês maior que o da data = ano anterior);
+ * 2) senão, o "Ref.: <mês>" da observação. O ano só muda na virada do ano (diferença maior que 6 meses):
+ *    pago em janeiro com "Ref. Dezembro" = ano anterior; pago em dezembro com "Ref. Janeiro" = ano seguinte.
+ *    Adiantamentos comuns (pago em fevereiro com "Ref. Março") ficam no mesmo ano da data;
  * 3) senão, o mês da data de recebimento. Observações que não são mês ("Ref. Férias") usam a data. */
 export function calcularDataReferencia(
   dataRecebimento?: string | null,
@@ -806,7 +808,8 @@ export function calcularDataReferencia(
   if (m) {
     const mesRef = MESES_NOME[m[1].toLowerCase()];
     if (mesRef) {
-      const anoRef = mesRef > mesData ? ano - 1 : ano;
+      const dif = mesRef - mesData;
+      const anoRef = dif > 6 ? ano - 1 : dif < -6 ? ano + 1 : ano;
       return `${anoRef}-${String(mesRef).padStart(2, '0')}-01`;
     }
   }
