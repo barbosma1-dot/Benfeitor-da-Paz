@@ -837,6 +837,43 @@ export class SupabaseDB {
     return out;
   }
 
+  // Guarda o NOME ORIGINAL do grupo (texto da planilha) em membros_ano.grupo_nome, no ano informado.
+  // Serve para não perder a informação de grupo quando o grupo ainda não está em Cadastro de Grupos.
+  // Só ATUALIZA linhas que já existem em membros_ano (não cria cadastro de ano novo) e só mexe na
+  // coluna grupo_nome. Poucas chamadas: 1 leitura + gravações em blocos de 500.
+  public async gravarGrupoNomeAno(
+    missaoId: string,
+    ano: number,
+    itens: { membro_id: string; grupo_nome: string }[]
+  ): Promise<{ atualizados: number; semCadastroNoAno: number }> {
+    const missao = toUuid(missaoId);
+    if (itens.length === 0) return { atualizados: 0, semCadastroNoAno: 0 };
+    const existentes = new Set<string>();
+    const pagina = 1000;
+    for (let from = 0; ; from += pagina) {
+      const { data, error } = await this.client
+        .from('membros_ano')
+        .select('membro_id')
+        .eq('missao_id', missao)
+        .eq('ano', ano)
+        .order('id')
+        .range(from, from + pagina - 1);
+      if (error) throw error;
+      (data || []).forEach((r: any) => existentes.add(r.membro_id));
+      if (!data || data.length < pagina) break;
+    }
+    const linhas = itens
+      .filter(i => existentes.has(i.membro_id))
+      .map(i => ({ missao_id: missao, membro_id: i.membro_id, ano, grupo_nome: i.grupo_nome, atualizado_em: new Date().toISOString() }));
+    for (let i = 0; i < linhas.length; i += 500) {
+      const { error } = await this.client
+        .from('membros_ano')
+        .upsert(linhas.slice(i, i + 500), { onConflict: 'membro_id,ano' });
+      if (error) throw error;
+    }
+    return { atualizados: linhas.length, semCadastroNoAno: itens.length - linhas.length };
+  }
+
   public async upsertMetaProvidencia(missaoId: string, m: { ano: number; mes: number; secao: SecaoMeta; valor_previsto: number }): Promise<MetaProvidencia> {
     const { data, error } = await this.client
       .from('metas_providencia')
