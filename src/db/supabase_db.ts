@@ -790,7 +790,9 @@ export class SupabaseDB {
       formador_pastor_nome: g.formador_pastor_nome || null,
       data_inicio: g.data_inicio || null,
       data_encerramento: g.data_encerramento || null,
-      grupo_difusao: g.grupo_difusao ?? false
+      grupo_difusao: g.grupo_difusao ?? false,
+      // A tabela grupos é por ano (unique missao+nome+ano, ano NOT NULL). Sem ano informado, usa o ano atual.
+      ano: (g as any).ano ?? new Date().getFullYear()
     }]).select().single();
     if (error) throw error;
     return data;
@@ -874,6 +876,19 @@ export class SupabaseDB {
     return { atualizados: linhas.length, semCadastroNoAno: itens.length - linhas.length };
   }
 
+  // Ano mais recente com cadastro em membros_ano (1 consulta). A importação pela tela só pode
+  // sobrescrever o cadastro atual (membros_obra) quando o arquivo é desse ano.
+  public async getAnoMaisRecenteMembros(missaoId: string): Promise<number | null> {
+    const { data, error } = await this.client
+      .from('membros_ano')
+      .select('ano')
+      .eq('missao_id', toUuid(missaoId))
+      .order('ano', { ascending: false })
+      .limit(1);
+    if (error) throw error;
+    return data && data.length > 0 ? Number(data[0].ano) : null;
+  }
+
   public async upsertMetaProvidencia(missaoId: string, m: { ano: number; mes: number; secao: SecaoMeta; valor_previsto: number }): Promise<MetaProvidencia> {
     const { data, error } = await this.client
       .from('metas_providencia')
@@ -919,9 +934,10 @@ export class SupabaseDB {
   // Upsert em lote usado pela importação da Planilha da Providência.
   // Casa por (missao_id, nome) — sem match exato, cria um grupo novo.
   // Retorna um mapa nome (lowercase/trim) -> id, para a etapa de membros resolver grupo_id.
-  public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[]): Promise<Map<string, string>> {
+  // Os grupos são POR ANO (unique missao_id + nome + ano). O mapa devolvido (nome -> id) é só do ano informado.
+  public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[], ano: number): Promise<Map<string, string>> {
     const missao = toUuid(missaoId);
-    const existentes = await this.fetchAllRows('grupos', 'id, nome', missao);
+    const existentes = (await this.fetchAllRows('grupos', 'id, nome, ano', missao)).filter((g: any) => Number(g.ano) === ano);
 
     const porNome = new Map<string, string>();
     existentes.forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
@@ -940,7 +956,8 @@ export class SupabaseDB {
         formador_pastor_nome: g.formador_pastor_nome || null,
         data_inicio: g.data_inicio || null,
         data_encerramento: g.data_encerramento || null,
-        grupo_difusao: g.grupo_difusao ?? false
+        grupo_difusao: g.grupo_difusao ?? false,
+        ano
       };
       if (porNome.has(chave)) {
         const id = porNome.get(chave)!;
