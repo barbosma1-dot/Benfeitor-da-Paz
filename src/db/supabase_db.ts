@@ -821,6 +821,22 @@ export class SupabaseDB {
     return data || [];
   }
 
+  // Cadastro de membros POR ANO (tipo, grupo, entrada/saída de cada ano). Usado pelo Resumo
+  // da Providência para reproduzir a classificação CAL/OBRA e as contagens do ano escolhido.
+  public async getMembrosAno(missaoId: MissaoFilter, ano: number): Promise<any[]> {
+    const out: any[] = [];
+    const pagina = 1000;
+    for (let from = 0; ; from += pagina) {
+      let query = this.client.from('membros_ano').select('*').eq('ano', ano);
+      query = applyMissaoFilter(query, missaoId);
+      const { data, error } = await query.order('id').range(from, from + pagina - 1);
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < pagina) break;
+    }
+    return out;
+  }
+
   public async upsertMetaProvidencia(missaoId: string, m: { ano: number; mes: number; secao: SecaoMeta; valor_previsto: number }): Promise<MetaProvidencia> {
     const { data, error } = await this.client
       .from('metas_providencia')
