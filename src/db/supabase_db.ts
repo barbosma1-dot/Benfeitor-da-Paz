@@ -392,10 +392,7 @@ export class SupabaseDB {
 
   // === SCOPED GETTERS ===
   public async getBenfeitores(missaoId: MissaoFilter): Promise<Benfeitor[]> {
-    let query = this.client.from('benfeitores').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('nome', { ascending: true });
-    if (error) throw error;
+    const data = await this.selectAllPaged('benfeitores', missaoId, 'nome', true);
     return this.assinarBenfeitores(data || []);
   }
 
@@ -443,19 +440,12 @@ export class SupabaseDB {
   }
 
   public async getInteracoes(missaoId: MissaoFilter): Promise<Interacao[]> {
-    let query = this.client.from('interacoes').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data', { ascending: false });
-    if (error) throw error;
+    const data = await this.selectAllPaged('interacoes', missaoId, 'data');
     return this.assinarInteracoes(data || []);
   }
 
   public async getOracoes(missaoId: MissaoFilter): Promise<Oracao[]> {
-    let query = this.client.from('oracoes').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data', { ascending: false });
-    if (error) throw error;
-    return data || [];
+    return this.selectAllPaged('oracoes', missaoId, 'data');
   }
 
   public async getMensagens(missaoId: MissaoFilter): Promise<MensagemPadrao[]> {
@@ -467,11 +457,7 @@ export class SupabaseDB {
   }
 
   public async getMembros(missaoId: MissaoFilter): Promise<MembroObra[]> {
-    let query = this.client.from('membros_obra').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('nome');
-    if (error) throw error;
-    return data || [];
+    return this.selectAllPaged('membros_obra', missaoId, 'nome', true);
   }
 
   /**
@@ -496,19 +482,11 @@ export class SupabaseDB {
   }
 
   public async getNotificacoes(missaoId: MissaoFilter): Promise<NotificacaoPendente[]> {
-    let query = this.client.from('notificacoes_pendentes').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data_gatilho', { ascending: false });
-    if (error) throw error;
-    return data || [];
+    return this.selectAllPaged('notificacoes_pendentes', missaoId, 'data_gatilho');
   }
 
   public async getEnvios(missaoId: MissaoFilter): Promise<EnvioMensal[]> {
-    let query = this.client.from('envios_mensais').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query.order('data_envio', { ascending: false });
-    if (error) throw error;
-    return data || [];
+    return this.selectAllPaged('envios_mensais', missaoId, 'data_envio');
   }
 
   public async getCampanhas(missaoId: MissaoFilter): Promise<CampanhaPromocao[]> {
@@ -520,11 +498,7 @@ export class SupabaseDB {
   }
 
   public async getConversoes(missaoId: MissaoFilter): Promise<CampanhaConversao[]> {
-    let query = this.client.from('campanha_conversoes').select('*');
-    query = applyMissaoFilter(query, missaoId);
-    const { data, error } = await query;
-    if (error) throw error;
-    return data || [];
+    return this.selectAllPaged('campanha_conversoes', missaoId, 'id', true);
   }
 
   // === SCOPED CRUD OPERATIONS ===
