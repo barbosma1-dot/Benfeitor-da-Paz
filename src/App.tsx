@@ -709,6 +709,9 @@ export default function App() {
         } else {
           alert(`Sincronização concluída com sucesso! ${count} membros sincronizados da API real do Wopsh.`);
         }
+      } else {
+        const err = await res.json().catch(() => ({} as any));
+        alert(err.error || 'Erro ao sincronizar com wopsh.');
       }
     } catch (e) {
       console.error(e);
@@ -1175,6 +1178,7 @@ export default function App() {
                     onSyncMembros={handleSyncMembros}
                     onAddEnvio={handleAddEnvio}
                     loading={syncingMembros}
+                    apiFetch={apiFetch}
                   />
                 )}
 
