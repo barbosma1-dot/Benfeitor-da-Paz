@@ -33,14 +33,26 @@ function missaoPermitida(
   return toUuid(alvo) === missaoId;
 }
 
+// Sites autorizados a chamar esta API a partir de outro endereço (CORS).
+// O app chama a API no mesmo endereço em que está hospedado (não precisa de CORS);
+// a lista existe só para o portal e o próprio app. A permissão de abrir o app em
+// iframe fica em public/_headers (frame-ancestors).
+const ORIGENS_PERMITIDAS = [
+  'https://benfeitor-da-paz.pages.dev',
+  'https://portal-shalom.pages.dev'
+];
+
 export async function onRequest(context: { request: Request; env: Env; params: { path?: string[] }; waitUntil?: (promise: Promise<any>) => void }): Promise<Response> {
-  const headers = {
+  const origemRequisicao = context.request.headers.get('Origin') || '';
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
+    'Vary': 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Missao-Id',
-    'X-Frame-Options': 'ALLOWALL' // Permite renderização dentro do portal-shalom.pages.dev iframe
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Missao-Id'
   };
+  if (ORIGENS_PERMITIDAS.includes(origemRequisicao)) {
+    headers['Access-Control-Allow-Origin'] = origemRequisicao;
+  }
 
   if (context.request.method === 'OPTIONS') {
     return new Response(null, { headers });
@@ -251,7 +263,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           'Content-Disposition': `inline; filename="${String(comprovante.nome_original).replace(/["\\\r\n]/g, '_')}"`,
           'Cache-Control': 'private, no-store',
           'X-Content-Type-Options': 'nosniff',
-          'Access-Control-Allow-Origin': headers['Access-Control-Allow-Origin']
+          'Vary': 'Origin',
+          ...(headers['Access-Control-Allow-Origin']
+            ? { 'Access-Control-Allow-Origin': headers['Access-Control-Allow-Origin'] }
+            : {})
         };
         return new Response(await arquivo.arrayBuffer(), { headers: arquivoHeaders });
       }
