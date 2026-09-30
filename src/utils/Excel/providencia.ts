@@ -678,6 +678,105 @@ function membroAtivoNoMes(m: ExportMembro, fimDoMes: Date): boolean {
   return true;
 }
 
+export interface FidelidadeGrupoLinha {
+  grupo: string;
+  semGrupo: boolean;
+  qtd: number;
+  qtdPartilhas: number;
+  percPartilha: number;
+  naoPartilharam: string[];
+}
+
+export interface FidelidadePorGrupo {
+  grupos: FidelidadeGrupoLinha[];
+  total: {
+    qtd: number;
+    qtdPartilhas: number;
+    percPartilha: number;
+  };
+}
+
+/**
+ * Calcula a fidelidade mensal por grupo a partir dos mesmos campos usados
+ * pelo Resumo: membro ativo no mês, sem grupo de difusão, e lançamento de
+ * 10% ou 5% no mês de referência.
+ */
+export function computeFidelidadePorGrupo(
+  membros: ExportMembro[],
+  lancamentos: ExportLancamento[],
+  ano: number,
+  mes: number
+): FidelidadePorGrupo {
+  const fimDoMes = new Date(ano, mes, 0);
+  const inicioDoMes = new Date(ano, mes - 1, 1);
+  const nomesPorRef = new Map<string, string>();
+  const nomesPorNome = new Map<string, string>();
+
+  for (const membro of membros) {
+    const ref = normalizeRefIdLocal(membro.ref_externo_id);
+    if (ref) nomesPorRef.set(ref, membro.nome);
+    const nome = membro.nome.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (nome && !nomesPorNome.has(nome)) nomesPorNome.set(nome, ref || nome);
+  }
+
+  const partilharam = new Set<string>();
+  for (const lancamento of lancamentos) {
+    if (!lancamento.data_recebimento) continue;
+    const data = new Date(lancamento.data_recebimento + 'T00:00:00');
+    if (isNaN(data.getTime()) || data < inicioDoMes || data > fimDoMes) continue;
+    if (!(Number(lancamento.valor_10 || 0) > 0 || Number(lancamento.valor_5 || 0) > 0)) continue;
+
+    const ref = normalizeRefIdLocal(lancamento.membro_ref_externo_id);
+    if (ref) {
+      partilharam.add(`ref:${ref}`);
+    } else if (lancamento.membro_nome) {
+      const nome = lancamento.membro_nome.trim().replace(/\s+/g, ' ').toLowerCase();
+      const identidade = nomesPorNome.get(nome);
+      if (identidade) partilharam.add(`ref:${identidade}`);
+    }
+  }
+
+  const grupos = new Map<string, FidelidadeGrupoLinha>();
+  const total: FidelidadePorGrupo['total'] = { qtd: 0, qtdPartilhas: 0, percPartilha: 0 };
+
+  for (const membro of membros) {
+    if (membro.grupo_difusao || !membroAtivoNoMes(membro, fimDoMes)) continue;
+    const grupo = membro.grupo_nome?.trim().replace(/\s+/g, ' ') || 'Sem grupo';
+    const semGrupo = !membro.grupo_nome?.trim();
+    const chaveGrupo = semGrupo ? '__sem_grupo__' : grupo;
+    const ref = normalizeRefIdLocal(membro.ref_externo_id);
+    const nome = membro.nome.trim();
+    const identidade = ref ? `ref:${ref}` : `ref:${nomesPorNome.get(nome.toLowerCase()) || nome.toLowerCase()}`;
+    const linha = grupos.get(chaveGrupo) || {
+      grupo,
+      semGrupo,
+      qtd: 0,
+      qtdPartilhas: 0,
+      percPartilha: 0,
+      naoPartilharam: []
+    };
+
+    linha.qtd++;
+    if (partilharam.has(identidade)) linha.qtdPartilhas++;
+    else linha.naoPartilharam.push(nome);
+    grupos.set(chaveGrupo, linha);
+    total.qtd++;
+    if (partilharam.has(identidade)) total.qtdPartilhas++;
+  }
+
+  const resultado = Array.from(grupos.values()).map(linha => ({
+    ...linha,
+    percPartilha: linha.qtd > 0 ? linha.qtdPartilhas / linha.qtd : 0
+  }));
+  return {
+    grupos: resultado,
+    total: {
+      ...total,
+      percPartilha: total.qtd > 0 ? total.qtdPartilhas / total.qtd : 0
+    }
+  };
+}
+
 export interface ResumoSectionRow {
   mes: number; // 1-12
   qtd: number;
