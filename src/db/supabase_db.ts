@@ -1888,7 +1888,7 @@ export class SupabaseDB {
       if (data && !error) {
         return {
           wopsh_api_url: data.wopsh_api_url || 'https://wopsh.pages.dev/api/membros',
-          wopsh_api_key: data.wopsh_api_key || 'wopsh-secret-key-123'
+          wopsh_api_key: data.wopsh_api_key || ''
         };
       }
     } catch (e) {
@@ -1897,7 +1897,7 @@ export class SupabaseDB {
     
     return {
       wopsh_api_url: 'https://wopsh.pages.dev/api/membros',
-      wopsh_api_key: 'wopsh-secret-key-123'
+      wopsh_api_key: ''
     };
   }
 
