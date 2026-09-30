@@ -15,6 +15,7 @@ interface MembrosViewProps {
   onSyncMembros: () => Promise<void>;
   onAddEnvio: (membro_id: string, mensagem_id: string) => Promise<void>;
   loading: boolean;
+  apiFetch: (url: string, options?: RequestInit) => Promise<Response>;
 }
 
 export default function MembrosView({
@@ -24,7 +25,8 @@ export default function MembrosView({
   oracoes,
   onSyncMembros,
   onAddEnvio,
-  loading
+  loading,
+  apiFetch
 }: MembrosViewProps) {
   
   const [activeTab, setActiveTab] = useState<'fila' | 'membros' | 'config'>('fila');
@@ -34,16 +36,18 @@ export default function MembrosView({
 
   // Configurações de sincronização
   const [wopshUrl, setWopshUrl] = useState('https://wopsh.pages.dev/api/membros');
-  const [wopshKey, setWopshKey] = useState('wopsh-sync-secret-key-1234');
+  const [wopshKey, setWopshKey] = useState('');
+  const [wopshKeyDefinida, setWopshKeyDefinida] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
+  const [settingsErro, setSettingsErro] = useState('');
 
   // Carregar configurações do servidor ao iniciar
   useEffect(() => {
-    fetch('/api/settings')
+    apiFetch('/api/settings')
       .then(res => res.json())
       .then(data => {
         if (data.wopsh_api_url) setWopshUrl(data.wopsh_api_url);
-        if (data.wopsh_api_key) setWopshKey(data.wopsh_api_key);
+        setWopshKeyDefinida(!!data.wopsh_api_key_definida);
       })
       .catch(e => console.error('Erro ao ler ajustes de sincronização', e));
   }, []);
@@ -51,14 +55,20 @@ export default function MembrosView({
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const response = await fetch('/api/settings', {
+      setSettingsErro('');
+      const response = await apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wopsh_api_url: wopshUrl, wopsh_api_key: wopshKey })
       });
       if (response.ok) {
+        if (wopshKey.trim()) setWopshKeyDefinida(true);
+        setWopshKey('');
         setSettingsSaved(true);
         setTimeout(() => setSettingsSaved(false), 2000);
+      } else {
+        const err = await response.json().catch(() => ({} as any));
+        setSettingsErro(err.error || 'Não foi possível salvar. Saia e entre de novo no app.');
       }
     } catch (e) {
       console.error(e);
@@ -267,12 +277,18 @@ export default function MembrosView({
                 <label className="text-xs font-semibold text-gray-600 block mb-1">Authorization Token (Bearer/Secret)</label>
                 <input
                   type="password"
-                  required
+                  required={!wopshKeyDefinida}
+                  autoComplete="off"
+                  placeholder={wopshKeyDefinida ? '•••••• chave já cadastrada (deixe vazio para manter)' : 'Cole a chave do wopsh'}
                   value={wopshKey}
                   onChange={(e) => setWopshKey(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden"
                 />
               </div>
+
+              {settingsErro && (
+                <p className="text-xs text-red-600 font-medium">{settingsErro}</p>
+              )}
 
               <button
                 type="submit"
