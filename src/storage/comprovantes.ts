@@ -1,75 +1,67 @@
-import { ComprovanteCB } from '../types.js';
+/**
+ * Regras compartilhadas para anexos de comprovantes.
+ *
+ * Este módulo não depende de APIs do navegador ou do Node para poder ser
+ * importado tanto pelo frontend quanto pelas Functions do Cloudflare.
+ */
 
-export const COMPROVANTES_BUCKET = 'comprovantes-cb';
 export const MAX_COMPROVANTE_BYTES = 10 * 1024 * 1024;
 
-export const COMPROVANTE_EXTENSIONS = [
-  'pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'doc', 'docx'
+export const COMPROVANTE_MIME_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ] as const;
 
-const MIME_BY_EXTENSION: Record<string, string[]> = {
-  pdf: ['application/pdf'],
-  jpg: ['image/jpeg'],
-  jpeg: ['image/jpeg'],
-  png: ['image/png'],
-  webp: ['image/webp'],
-  heic: ['image/heic', 'image/heif'],
-  doc: ['application/msword', 'application/octet-stream'],
-  docx: [
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/octet-stream'
-  ]
-};
+export const COMPROVANTE_EXTENSIONS = [
+  '.pdf', '.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.doc', '.docx'
+] as const;
 
 export const ACCEPT_COMPROVANTES = [
-  ...COMPROVANTE_EXTENSIONS.map(ext => `.${ext}`),
-  ...Object.values(MIME_BY_EXTENSION).flat()
+  ...COMPROVANTE_MIME_TYPES,
+  ...COMPROVANTE_EXTENSIONS,
 ].join(',');
 
-export type ComprovanteValidationInput = Pick<File, 'name' | 'type' | 'size'>;
+const mimeSet = new Set<string>(COMPROVANTE_MIME_TYPES);
+const extSet = new Set<string>(COMPROVANTE_EXTENSIONS);
 
 export function extensaoComprovante(nome: string): string {
-  return nome.toLowerCase().split('.').pop() || '';
+  const ponto = nome.lastIndexOf('.');
+  return ponto >= 0 ? nome.slice(ponto).toLowerCase() : '';
 }
 
-export function validarComprovante(file: ComprovanteValidationInput): string | null {
-  if (!file || file.size <= 0) return 'O arquivo está vazio.';
-  if (file.size > MAX_COMPROVANTE_BYTES) return 'O comprovante deve ter no máximo 10 MB.';
+export function nomeComprovanteSeguro(nome: string, max = 140): string {
+  const limpo = (nome || 'comprovante')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim() || 'comprovante';
+  if (limpo.length <= max) return limpo;
+  const ext = extensaoComprovante(limpo);
+  return limpo.slice(0, Math.max(1, max - ext.length)) + ext;
+}
 
-  const ext = extensaoComprovante(file.name);
-  if (!COMPROVANTE_EXTENSIONS.includes(ext as typeof COMPROVANTE_EXTENSIONS[number])) {
-    return 'Tipo de arquivo não permitido. Use PDF, JPG, JPEG, PNG, WebP, HEIC, DOC ou DOCX.';
-  }
+/**
+ * Retorna uma mensagem de erro para arquivo inválido ou null quando aceito.
+ * Alguns celulares enviam MIME vazio para HEIC/DOC; nesses casos a extensão
+ * conhecida é suficiente para não bloquear um arquivo legítimo.
+ */
+export function validarComprovante(
+  nome: string,
+  mimeType: string | undefined,
+  tamanho: number,
+): string | null {
+  if (!Number.isFinite(tamanho) || tamanho <= 0) return 'O arquivo está vazio.';
+  if (tamanho > MAX_COMPROVANTE_BYTES) return 'O comprovante deve ter no máximo 10 MB.';
 
-  const tiposPermitidos = MIME_BY_EXTENSION[ext] || [];
-  if (file.type && !tiposPermitidos.includes(file.type.toLowerCase())) {
-    return `O MIME "${file.type}" não corresponde à extensão .${ext}.`;
+  const mime = (mimeType || '').toLowerCase().split(';', 1)[0];
+  const extensao = extensaoComprovante(nome);
+  if (!mimeSet.has(mime) && !extSet.has(extensao)) {
+    return 'Formato não aceito. Use PDF, JPG, PNG, WebP, HEIC, DOC ou DOCX.';
   }
   return null;
-}
-
-export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string> {
-  const buffer = bytes instanceof Uint8Array
-    ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    : bytes;
-  const digest = await crypto.subtle.digest('SHA-256', buffer);
-  return Array.from(new Uint8Array(digest))
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-export function comprovantePublico(row: any): ComprovanteCB {
-  return {
-    id: row.id,
-    missao_id: row.missao_id,
-    lancamento_id: row.lancamento_id,
-    nome_original: row.nome_original,
-    mime_type: row.mime_type,
-    tamanho_bytes: Number(row.tamanho_bytes || 0),
-    sha256: row.sha256,
-    storage_path: row.storage_path,
-    anexado_por: row.anexado_por || undefined,
-    created_at: row.created_at,
-    updated_at: row.updated_at || undefined
-  };
 }

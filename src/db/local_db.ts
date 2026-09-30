@@ -4,9 +4,10 @@ import {
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, 
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
-  StatusNotificacao, StatusEnvio
+  StatusNotificacao, StatusEnvio, LancamentoCB, ComprovanteCB
 } from '../types.js';
 import { Schema, seedData } from './seed_schema.js';
+import { nomeComprovanteSeguro } from '../storage/comprovantes.js';
 
 const DB_DIR = path.join(process.cwd(), 'src', 'db');
 const DB_FILE = path.join(DB_DIR, 'db.json');
@@ -25,7 +26,11 @@ export class LocalDB {
       }
       if (fs.existsSync(DB_FILE)) {
         const content = fs.readFileSync(DB_FILE, 'utf-8');
-        return JSON.parse(content);
+        const data = JSON.parse(content) as Schema;
+        // Compatibilidade com db.json criado antes do módulo de comprovantes.
+        data.lancamentos_cb ||= [];
+        data.comprovantes_cb ||= [];
+        return data;
       }
     } catch (e) {
       console.error('Falha ao carregar banco de dados JSON, usando defaults.', e);
@@ -67,6 +72,129 @@ export class LocalDB {
   public getCampanhas(): CampanhaPromocao[] { return this.schema.campanhas_promocao; }
   public getConversoes(): CampanhaConversao[] { return this.schema.campanha_conversoes; }
   public getSettings() { return this.schema.settings; }
+  public getLancamentosCB(missaoId: string | 'all' = 'all'): LancamentoCB[] {
+    return this.schema.lancamentos_cb.filter(l => missaoId === 'all' || l.missao_id === missaoId);
+  }
+
+  public createLancamentoCB(
+    missaoId: string,
+    lancamento: Omit<LancamentoCB, 'id' | 'missao_id' | 'created_at'>,
+  ): LancamentoCB {
+    const novo: LancamentoCB = {
+      ...lancamento,
+      id: `lcb_${Math.random().toString(36).slice(2, 11)}`,
+      missao_id: missaoId,
+      created_at: new Date().toISOString(),
+    };
+    this.schema.lancamentos_cb.push(novo);
+    this.persist();
+    return novo;
+  }
+
+  public updateLancamentoCB(id: string, updates: Partial<LancamentoCB>): LancamentoCB {
+    const index = this.schema.lancamentos_cb.findIndex(l => l.id === id);
+    if (index < 0) throw new Error('Lançamento CB não encontrado.');
+    const atual = { ...this.schema.lancamentos_cb[index], ...updates };
+    delete (atual as any).id;
+    delete (atual as any).missao_id;
+    delete (atual as any).created_at;
+    this.schema.lancamentos_cb[index] = {
+      ...this.schema.lancamentos_cb[index],
+      ...atual,
+    };
+    this.persist();
+    return this.schema.lancamentos_cb[index];
+  }
+
+  public deleteLancamentoCB(id: string): void {
+    this.schema.lancamentos_cb = this.schema.lancamentos_cb.filter(l => l.id !== id);
+    const anexos = this.schema.comprovantes_cb.filter(c => c.lancamento_id === id);
+    anexos.forEach(c => {
+      if (c.storage_path) {
+        try { fs.unlinkSync(c.storage_path); } catch { /* arquivo já removido */ }
+      }
+    });
+    this.schema.comprovantes_cb = this.schema.comprovantes_cb.filter(c => c.lancamento_id !== id);
+    this.persist();
+  }
+
+  public getComprovantes(missaoId: string | 'all' = 'all', lancamentoId?: string): ComprovanteCB[] {
+    return this.schema.comprovantes_cb
+      .filter(c => (missaoId === 'all' || c.missao_id === missaoId) && (!lancamentoId || c.lancamento_id === lancamentoId))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  public getComprovanteArquivo(id: string): { arquivo: Buffer; mime_type: string; nome_original: string } {
+    const row = this.schema.comprovantes_cb.find(c => c.id === id);
+    if (!row || !row.storage_path) throw new Error('Comprovante não encontrado.');
+    return {
+      arquivo: fs.readFileSync(row.storage_path),
+      mime_type: row.mime_type,
+      nome_original: row.nome_original,
+    };
+  }
+
+  public createComprovante(
+    missaoId: string,
+    lancamentoId: string,
+    arquivo: Uint8Array,
+    dados: Pick<ComprovanteCB, 'nome_original' | 'mime_type' | 'sha256' | 'anexado_por'>,
+  ): { comprovante: ComprovanteCB; duplicado: boolean } {
+    const lancamento = this.schema.lancamentos_cb.find(l =>
+      l.id === lancamentoId && l.missao_id === missaoId);
+    if (!lancamento) throw new Error('Lançamento não encontrado ou não pertence à missão selecionada.');
+    const existente = this.schema.comprovantes_cb.find(c =>
+      c.missao_id === missaoId && c.lancamento_id === lancamentoId && c.sha256 === dados.sha256);
+    if (existente) return { comprovante: existente, duplicado: true };
+
+    const id = `cmp_${Math.random().toString(36).slice(2, 11)}`;
+    const dir = path.join(process.cwd(), 'public', 'uploads', 'comprovantes');
+    fs.mkdirSync(dir, { recursive: true });
+    const storagePath = path.join(dir, `${id}-${nomeComprovanteSeguro(dados.nome_original)}`);
+    fs.writeFileSync(storagePath, Buffer.from(arquivo));
+    const comprovante: ComprovanteCB = {
+      ...dados,
+      id,
+      lancamento_id: lancamentoId,
+      missao_id: missaoId,
+      tamanho_bytes: arquivo.byteLength,
+      storage_path: storagePath,
+      created_at: new Date().toISOString(),
+    };
+    this.schema.comprovantes_cb.push(comprovante);
+    this.persist();
+    return { comprovante, duplicado: false };
+  }
+
+  public updateComprovante(
+    id: string,
+    arquivo: Uint8Array,
+    dados: Pick<ComprovanteCB, 'nome_original' | 'mime_type' | 'sha256' | 'anexado_por'>,
+  ): ComprovanteCB {
+    const index = this.schema.comprovantes_cb.findIndex(c => c.id === id);
+    if (index < 0) throw new Error('Comprovante não encontrado.');
+    const atual = this.schema.comprovantes_cb[index];
+    const duplicado = this.schema.comprovantes_cb.some(c =>
+      c.id !== id && c.lancamento_id === atual.lancamento_id && c.sha256 === dados.sha256);
+    if (duplicado) throw new Error('Este arquivo já está anexado a este lançamento.');
+    if (!atual.storage_path) throw new Error('Comprovante sem arquivo associado.');
+    fs.writeFileSync(atual.storage_path, Buffer.from(arquivo));
+    this.schema.comprovantes_cb[index] = {
+      ...atual, ...dados, tamanho_bytes: arquivo.byteLength,
+    };
+    this.persist();
+    return this.schema.comprovantes_cb[index];
+  }
+
+  public deleteComprovante(id: string): void {
+    const row = this.schema.comprovantes_cb.find(c => c.id === id);
+    if (!row) throw new Error('Comprovante não encontrado.');
+    if (row.storage_path) {
+      try { fs.unlinkSync(row.storage_path); } catch { /* arquivo já removido */ }
+    }
+    this.schema.comprovantes_cb = this.schema.comprovantes_cb.filter(c => c.id !== id);
+    this.persist();
+  }
 
   // === BENFEITORES CRUD ===
   public createBenfeitor(b: Omit<Benfeitor, 'id' | 'data_cadastro'>): Benfeitor {
@@ -199,7 +327,15 @@ export class LocalDB {
           nome: ext.nome,
           telefone: ext.telefone,
           email: ext.email,
-          data_sincronizacao: now
+          data_sincronizacao: now,
+          situacao: 'ativo',
+          is_formador_comunitario: false,
+          is_formador_assistente: false,
+          is_formador_pessoal: false,
+          is_pastor_grupo: false,
+          is_nucleo_grupo: false,
+          is_acompanhador_vocacional: false,
+          is_vocacionado: false
         };
         synced.push(this.schema.membros_obra[idx]);
       } else {
@@ -210,7 +346,15 @@ export class LocalDB {
           ref_externo_id: ext.ref_externo_id,
           telefone: ext.telefone,
           email: ext.email,
-          data_sincronizacao: now
+          data_sincronizacao: now,
+          situacao: 'ativo',
+          is_formador_comunitario: false,
+          is_formador_assistente: false,
+          is_formador_pessoal: false,
+          is_pastor_grupo: false,
+          is_nucleo_grupo: false,
+          is_acompanhador_vocacional: false,
+          is_vocacionado: false
         };
         this.schema.membros_obra.push(newM);
         synced.push(newM);
@@ -777,6 +921,63 @@ class DatabaseAdapter {
     await this.ensureReady();
     if (this.supabaseDb) return this.supabaseDb.syncMembros(membrosExternos);
     return this.localDb.syncMembros(membrosExternos);
+  }
+
+  public async getLancamentosCB(missaoId: string | 'all' = 'all') {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.getLancamentosCB(missaoId);
+    return this.localDb.getLancamentosCB(missaoId);
+  }
+
+  public async createLancamentoCB(missaoId: string, lancamento: any) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.createLancamentoCB(missaoId, lancamento);
+    return this.localDb.createLancamentoCB(missaoId, lancamento);
+  }
+
+  public async updateLancamentoCB(id: string, updates: any) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.updateLancamentoCB(id, updates);
+    return this.localDb.updateLancamentoCB(id, updates);
+  }
+
+  public async deleteLancamentoCB(id: string) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.deleteLancamentoCB(id);
+    return this.localDb.deleteLancamentoCB(id);
+  }
+
+  public async getComprovantes(missaoId: string | string[], lancamentoId?: string) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.getComprovantes(missaoId, lancamentoId);
+    if (Array.isArray(missaoId)) {
+      return missaoId.flatMap(id => this.localDb.getComprovantes(id, lancamentoId));
+    }
+    return this.localDb.getComprovantes(missaoId, lancamentoId);
+  }
+
+  public async getComprovanteArquivo(id: string) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.getComprovanteArquivo(id);
+    return this.localDb.getComprovanteArquivo(id);
+  }
+
+  public async createComprovante(missaoId: string, lancamentoId: string, arquivo: Uint8Array, dados: any) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.createComprovante(missaoId, lancamentoId, arquivo, dados);
+    return this.localDb.createComprovante(missaoId, lancamentoId, arquivo, dados);
+  }
+
+  public async updateComprovante(id: string, arquivo: Uint8Array, dados: any) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.updateComprovante(id, arquivo, dados);
+    return this.localDb.updateComprovante(id, arquivo, dados);
+  }
+
+  public async deleteComprovante(id: string) {
+    await this.ensureReady();
+    if (this.supabaseDb) return this.supabaseDb.deleteComprovante(id);
+    return this.localDb.deleteComprovante(id);
   }
 
   public async createEnvioMensal(e: any) {

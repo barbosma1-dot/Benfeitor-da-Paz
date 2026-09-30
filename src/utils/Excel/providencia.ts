@@ -15,7 +15,6 @@
  * lançamentos CB -> benfeitores -> benfeitorias).
  */
 import * as XLSX from 'xlsx';
-import type { AvisoAgrupado } from '../avisosImportacao';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
   ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema
@@ -130,14 +129,7 @@ export interface ImportBackendReport {
   benfeitores?: number;
   benfeitorias?: number; // só as NOVAS (as que já existiam não contam)
   benfeitorias_confirmadas?: number; // existentes que passaram a "SIM 10%"
-  // Nome original do grupo guardado em membros_ano.grupo_nome (só quando o ano do cadastro foi informado)
-  grupo_nome_ano?: { ano: number; atualizados: number; sem_cadastro_no_ano: number };
-  /** Todos os avisos em texto compacto (uma linha por grupo). Clientes novos preferem os campos abaixo. */
   avisos: string[];
-  /** Avisos repetidos agrupados por tipo e por grupo/nome, com contagem e exemplos. */
-  avisos_agrupados?: AvisoAgrupado[];
-  /** Avisos que não entram no agrupamento (ex.: benfeitores), em texto. */
-  avisos_outros?: string[];
 }
 
 // ============================================================================
@@ -351,7 +343,7 @@ function parseGrupos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportGr
       grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
     };
     const check = ImportGrupoRowSchema.safeParse(item);
-    if (check.success === false) {
+    if ('error' in check) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -406,7 +398,7 @@ function parseMembros(workbook: XLSX.WorkBook, avisos: ImportWarning[]): ImportM
       grupo_difusao: parseSimNao(col(row, colMap, 'GRUPO DE DIFUSÃO'))
     };
     const check = ImportMembroRowSchema.safeParse(item);
-    if (check.success === false) {
+    if ('error' in check) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -458,7 +450,7 @@ function parseLancamentos(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       data_ultimo_envio: parseDateCell(col(row, colMap, 'DATA DO ÚLTIMO ENVIO DA MENSAGEM'))
     };
     const check = ImportLancamentoRowSchema.safeParse(item);
-    if (check.success === false) {
+    if ('error' in check) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -532,7 +524,7 @@ function parseBenfeitores(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Imp
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Benfeitor "${nome}" (ID ${ref ?? '?'}) sem DATA DE ENTRADA — não entra na contagem "ativo no mês" do Resumo até você preencher.` });
     }
     const check = ImportBenfeitorRowSchema.safeParse(item);
-    if (check.success === false) {
+    if ('error' in check) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -581,7 +573,7 @@ function parseBenfeitorias(workbook: XLSX.WorkBook, avisos: ImportWarning[]): Im
       confirmado_10: parseSimNao(col(row, colMap, 'SIM 10%'))
     };
     const check = ImportBenfeitoriaRowSchema.safeParse(item);
-    if (check.success === false) {
+    if ('error' in check) {
       avisos.push({ aba: ABA, linha: r + 1, mensagem: `Dado fora do esperado: ${resumirIssuesZod(check.error)}` });
     }
     resultado.push(item);
@@ -610,16 +602,12 @@ export interface ExportLancamento {
   membro_nome?: string; membro_ref_externo_id?: string; data_recebimento?: string;
   disponivel?: string; valor_10: number; valor_5: number; observacao?: string;
   mensagem_enviada: boolean; data_ultimo_envio?: string; grupo_nome?: string; telefone?: string;
-  /** Mês de referência (YYYY-MM-DD, dia 01). Ver calcularDataReferencia. */
-  data_referencia?: string;
 }
 export interface ExportBenfeitor {
   id: string; nome: string; data_entrada?: string; data_saida?: string;
 }
 export interface ExportBenfeitoria {
   benfeitor_id: string; data?: string; valor?: number; confirmado_10?: boolean;
-  /** Mês de referência (YYYY-MM-DD): competência, quando preenchida; senão a data. */
-  data_referencia?: string;
 }
 
 function addDoubleHeaderSheet(
@@ -786,127 +774,12 @@ function benfeitorAtivoNoMes(b: ExportBenfeitor, fimDoMes: Date): boolean {
   return true;
 }
 
-/** Critério de mês dos VALORES em R$ do Resumo: pela data em que a partilha foi recebida
- * ou pelo mês de referência (competência). Partilhas e % de fidelidade usam SEMPRE a referência. */
-export type CriterioMes = 'data' | 'referencia';
-
-const MESES_NOME: Record<string, number> = {
-  janeiro: 1, fevereiro: 2, marco: 3, 'março': 3, abril: 4, maio: 5, junho: 6,
-  julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12
-};
-
-/** Mês de referência de um lançamento CB, em YYYY-MM-01:
- * 1) a competência, quando preenchida;
- * 2) senão, o "Ref.: <mês>" da observação. O ano só muda na virada do ano (diferença maior que 6 meses):
- *    pago em janeiro com "Ref. Dezembro" = ano anterior; pago em dezembro com "Ref. Janeiro" = ano seguinte.
- *    Adiantamentos comuns (pago em fevereiro com "Ref. Março") ficam no mesmo ano da data;
- * 3) senão, o mês da data de recebimento. Observações que não são mês ("Ref. Férias") usam a data. */
-export function calcularDataReferencia(
-  dataRecebimento?: string | null,
-  competencia?: string | null,
-  observacao?: string | null
-): string | undefined {
-  if (competencia && /^\d{4}-\d{2}/.test(competencia)) return competencia.slice(0, 7) + '-01';
-  if (!dataRecebimento || !/^\d{4}-\d{2}/.test(dataRecebimento)) return undefined;
-  const ano = Number(dataRecebimento.slice(0, 4));
-  const mesData = Number(dataRecebimento.slice(5, 7));
-  const m = /ref\.?\s*:?\s*(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)/i.exec(observacao || '');
-  if (m) {
-    const mesRef = MESES_NOME[m[1].toLowerCase()];
-    if (mesRef) {
-      const dif = mesRef - mesData;
-      const anoRef = dif > 6 ? ano - 1 : dif < -6 ? ano + 1 : ano;
-      return `${anoRef}-${String(mesRef).padStart(2, '0')}-01`;
-    }
-  }
-  return dataRecebimento.slice(0, 7) + '-01';
-}
-
-function ehNoMes(dataStr: string | undefined | null, ano: number, mes: number): boolean {
-  if (!dataStr || !/^\d{4}-\d{2}/.test(dataStr)) return false;
-  return Number(dataStr.slice(0, 4)) === ano && Number(dataStr.slice(5, 7)) === mes;
-}
-
-export interface FidelidadeGrupoLinha {
-  /** Nome do grupo no cadastro do ano; "Sem grupo" para quem não tem grupo. */
-  grupo: string;
-  semGrupo: boolean;
-  /** Membros ativos no mês (base). */
-  qtd: number;
-  qtdPartilhas: number;
-  percPartilha: number;
-  /** Nomes de quem NÃO partilhou no mês, em ordem alfabética. */
-  naoPartilharam: string[];
-}
-
-export interface FidelidadeGrupoResultado {
-  total: { qtd: number; qtdPartilhas: number; percPartilha: number };
-  /** Ordem alfabética; "Sem grupo" por último. Grupos sem membros ativos no mês não aparecem. */
-  grupos: FidelidadeGrupoLinha[];
-}
-
-/** Fidelidade (% de partilha) por grupo em um mês.
- * - Base: membros ativos no mês, no grupo do ANO (membros_ano.grupo_nome), sem "grupo de difusão".
- * - Partilhou: tem ao menos um lançamento CB (10% ou 5%, valor > 0) cujo MÊS DE REFERÊNCIA é o mês
- *   pedido — nunca a data de recebimento (mesma regra do Resumo). */
-export function computeFidelidadePorGrupo(
-  membros: ExportMembro[],
-  lancamentos: ExportLancamento[],
-  ano: number,
-  mes: number
-): FidelidadeGrupoResultado {
-  const fimDoMes = new Date(ano, mes, 0);
-
-  const partilharam = new Set<string>();
-  for (const l of lancamentos) {
-    if (!l.data_recebimento) continue;
-    const dRef = l.data_referencia || l.data_recebimento;
-    if (!ehNoMes(dRef, ano, mes)) continue;
-    if (!(l.valor_10 > 0) && !(l.valor_5 > 0)) continue;
-    const ref = normalizeRefIdLocal(l.membro_ref_externo_id);
-    if (ref) partilharam.add(ref);
-  }
-
-  const mapa = new Map<string, FidelidadeGrupoLinha>();
-  let totalQtd = 0;
-  let totalPart = 0;
-  for (const m of membros) {
-    if (m.grupo_difusao || !membroAtivoNoMes(m, fimDoMes)) continue;
-    const nomeGrupo = (m.grupo_nome || '').replace(/\s+/g, ' ').trim();
-    const semGrupo = !nomeGrupo || /^sem grupo$/i.test(nomeGrupo);
-    const chave = semGrupo ? '' : nomeGrupo;
-    let linha = mapa.get(chave);
-    if (!linha) {
-      linha = { grupo: semGrupo ? 'Sem grupo' : nomeGrupo, semGrupo, qtd: 0, qtdPartilhas: 0, percPartilha: 0, naoPartilharam: [] };
-      mapa.set(chave, linha);
-    }
-    const ref = normalizeRefIdLocal(m.ref_externo_id);
-    const partilhou = !!ref && partilharam.has(ref);
-    linha.qtd++;
-    totalQtd++;
-    if (partilhou) { linha.qtdPartilhas++; totalPart++; } else { linha.naoPartilharam.push(m.nome); }
-  }
-
-  const grupos = Array.from(mapa.values());
-  for (const g of grupos) {
-    g.percPartilha = g.qtd > 0 ? g.qtdPartilhas / g.qtd : 0;
-    g.naoPartilharam.sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }
-  grupos.sort((a, b) => {
-    if (a.semGrupo !== b.semGrupo) return a.semGrupo ? 1 : -1;
-    return a.grupo.localeCompare(b.grupo, 'pt-BR');
-  });
-
-  return { total: { qtd: totalQtd, qtdPartilhas: totalPart, percPartilha: totalQtd > 0 ? totalPart / totalQtd : 0 }, grupos };
-}
-
 export function computeBenfeitorDaPazSection(
   benfeitores: ExportBenfeitor[],
   benfeitorias: ExportBenfeitoria[],
   ano: number,
   /** Meta mensal (VALOR PREVISTO), chave `BENFEITOR-${mes}` -> valor. */
-  metas?: Record<string, number>,
-  criterio: CriterioMes = 'data'
+  metas?: Record<string, number>
 ): ResumoSection {
   const rows: ResumoSectionRow[] = [];
   for (let mes = 1; mes <= 12; mes++) {
@@ -917,10 +790,10 @@ export function computeBenfeitorDaPazSection(
     let valorRealizado = 0;
     for (const d of benfeitorias) {
       if (!d.confirmado_10 || !d.data) continue;
-      const dRef = d.data_referencia || d.data;
-      // Valor em R$: pelo critério escolhido. Partilhantes (fidelidade): sempre pela referência.
-      if (ehNoMes(criterio === 'referencia' ? dRef : d.data, ano, mes)) valorRealizado += d.valor || 0;
-      if (ehNoMes(dRef, ano, mes)) partilhantes.add(d.benfeitor_id);
+      const data = new Date(d.data + 'T00:00:00');
+      if (isNaN(data.getTime()) || data.getFullYear() !== ano || data.getMonth() + 1 !== mes) continue;
+      valorRealizado += d.valor || 0;
+      partilhantes.add(d.benfeitor_id);
     }
 
     const valorPrevisto = metas?.[`BENFEITOR-${mes}`];
@@ -992,9 +865,7 @@ export function computeResumoSections(
   /** Domínio de Benfeitores/CRM, para a seção "BENFEITOR DA PAZ" (opcional —
    * some do Resumo se omitido). */
   benfeitores?: ExportBenfeitor[],
-  benfeitorias?: ExportBenfeitoria[],
-  /** 'data' (padrão) ou 'referencia': só muda o mês dos VALORES em R$. Partilhas e % sempre pela referência. */
-  criterio: CriterioMes = 'data'
+  benfeitorias?: ExportBenfeitoria[]
 ): { ano: number; sections: ResumoSection[]; comunidadeVida: ResumoComunidadeVidaRow[] } {
   const anoResolvido = ano ?? deduzirAno(lancamentos);
 
@@ -1011,16 +882,14 @@ export function computeResumoSections(
       let valorRealizado = 0;
       for (const l of lancamentos) {
         if (!l.data_recebimento) continue;
-        const dRef = l.data_referencia || l.data_recebimento;
-        const contaValor = ehNoMes(criterio === 'referencia' ? dRef : l.data_recebimento, anoResolvido, mes);
-        const contaPartilha = ehNoMes(dRef, anoResolvido, mes);
-        if (!contaValor && !contaPartilha) continue;
+        const d = new Date(l.data_recebimento + 'T00:00:00');
+        if (isNaN(d.getTime()) || d.getFullYear() !== anoResolvido || d.getMonth() + 1 !== mes) continue;
         const ref = normalizeRefIdLocal(l.membro_ref_externo_id);
         if (!ref || !refsElegiveis.has(ref)) continue;
         const valor = l[sec.campo];
         if (!valor) continue;
-        if (contaValor) valorRealizado += valor;
-        if (contaPartilha) partilhantes.add(ref);
+        valorRealizado += valor;
+        partilhantes.add(ref);
       }
 
       const qtd = membrosElegiveis.length;
@@ -1041,7 +910,7 @@ export function computeResumoSections(
   });
 
   if (benfeitores && benfeitorias) {
-    const benfeitorSection = computeBenfeitorDaPazSection(benfeitores, benfeitorias, anoResolvido, metas, criterio);
+    const benfeitorSection = computeBenfeitorDaPazSection(benfeitores, benfeitorias, anoResolvido, metas);
     // Posição certa do Resumo: logo depois de OBRA-10% (índice 2 em SECOES_RESUMO).
     const posicaoObra10 = SECOES_RESUMO.findIndex(s => s.metaId === 'OBRA_10');
     sections.splice(posicaoObra10 + 1, 0, benfeitorSection);

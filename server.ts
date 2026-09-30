@@ -1,9 +1,15 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import { createHash } from 'crypto';
+import Busboy from 'busboy';
 import { GoogleGenAI } from '@google/genai';
 import { dbInstance } from './src/db/local_db.js';
 import { createServer as createViteServer } from 'vite';
+import {
+  MAX_COMPROVANTE_BYTES,
+  validarComprovante,
+} from './src/storage/comprovantes.js';
 
 const app = express();
 const PORT = 3000;
@@ -20,6 +26,54 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 // Servir a pasta de uploads estaticamente
 app.use('/uploads', express.static(UPLOADS_DIR));
+
+type MultipartFile = {
+  nome_original: string;
+  mime_type: string;
+  dados: Uint8Array;
+};
+
+function lerMultipart(req: express.Request): Promise<{
+  campos: Record<string, string>;
+  arquivo: MultipartFile;
+}> {
+  return new Promise((resolve, reject) => {
+    const bb = Busboy({
+      headers: req.headers,
+      limits: { files: 1, fileSize: MAX_COMPROVANTE_BYTES },
+    });
+    const campos: Record<string, string> = {};
+    let arquivo: MultipartFile | null = null;
+    let truncado = false;
+    let falhou = false;
+
+    bb.on('field', (nome, valor) => { campos[nome] = valor; });
+    bb.on('file', (_nome, stream, info) => {
+      const partes: Buffer[] = [];
+      stream.on('data', (parte: Buffer) => partes.push(parte));
+      stream.on('limit', () => { truncado = true; });
+      stream.on('end', () => {
+        arquivo = {
+          nome_original: info.filename,
+          mime_type: info.mimeType || '',
+          dados: Buffer.concat(partes),
+        };
+      });
+    });
+    bb.on('error', (err) => { falhou = true; reject(err); });
+    bb.on('finish', () => {
+      if (falhou) return;
+      if (truncado) return reject(new Error('O comprovante deve ter no máximo 10 MB.'));
+      if (!arquivo) return reject(new Error('Nenhum arquivo foi enviado.'));
+      resolve({ campos, arquivo });
+    });
+    req.pipe(bb);
+  });
+}
+
+function sha256(dados: Uint8Array): string {
+  return createHash('sha256').update(Buffer.from(dados)).digest('hex');
+}
 
 // Inicialização do cliente Gemini com tratamento de erros
 function getGeminiClient(): GoogleGenAI | null {
@@ -481,6 +535,126 @@ app.post('/api/transcribe', async (req, res) => {
 
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Erro durante a transcrição do áudio.' });
+  }
+});
+
+// === COMPROVANTES DOS LANÇAMENTOS CB ===
+app.get('/api/comprovantes', async (req, res) => {
+  try {
+    const missaoId = String(req.header('X-Missao-Id') || 'local');
+    const lancamentoId = req.query.lancamento_id ? String(req.query.lancamento_id) : undefined;
+    const lista = await dbInstance.getComprovantes(missaoId, lancamentoId);
+    // O caminho físico só é usado pelo servidor e nunca vai para o navegador.
+    res.json(lista.map(({ storage_path: _storagePath, ...publico }: any) => publico));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Erro ao carregar comprovantes.' });
+  }
+});
+
+app.post('/api/comprovantes', async (req, res) => {
+  try {
+    const { campos, arquivo } = await lerMultipart(req);
+    const erro = validarComprovante(arquivo.nome_original, arquivo.mime_type, arquivo.dados.byteLength);
+    if (erro) return res.status(400).json({ error: erro });
+    const lancamentoId = campos.lancamento_id;
+    if (!lancamentoId) return res.status(400).json({ error: 'lancamento_id é obrigatório.' });
+
+    const missaoId = String(req.header('X-Missao-Id') || 'local');
+    const resultado = await dbInstance.createComprovante(missaoId, lancamentoId, arquivo.dados, {
+      nome_original: arquivo.nome_original,
+      mime_type: arquivo.mime_type || 'application/octet-stream',
+      sha256: sha256(arquivo.dados),
+      anexado_por: 'local',
+    });
+    const { storage_path: _storagePath, ...publico } = resultado.comprovante as any;
+    res.status(resultado.duplicado ? 200 : 201).json({ ...publico, duplicado: resultado.duplicado });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Erro ao anexar comprovante.' });
+  }
+});
+
+app.put('/api/comprovantes/:id', async (req, res) => {
+  try {
+    const { arquivo } = await lerMultipart(req);
+    const erro = validarComprovante(arquivo.nome_original, arquivo.mime_type, arquivo.dados.byteLength);
+    if (erro) return res.status(400).json({ error: erro });
+    const atualizado = await dbInstance.updateComprovante(req.params.id, arquivo.dados, {
+      nome_original: arquivo.nome_original,
+      mime_type: arquivo.mime_type || 'application/octet-stream',
+      sha256: sha256(arquivo.dados),
+      anexado_por: 'local',
+    });
+    const { storage_path: _storagePath, ...publico } = atualizado as any;
+    res.json(publico);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Erro ao substituir comprovante.' });
+  }
+});
+
+app.get('/api/comprovantes/:id/arquivo', async (req, res) => {
+  try {
+    const item = await dbInstance.getComprovanteArquivo(req.params.id);
+    res.setHeader('Content-Type', item.mime_type);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.nome_original)}`);
+    res.send(item.arquivo);
+  } catch (error: any) {
+    res.status(404).json({ error: error.message || 'Comprovante não encontrado.' });
+  }
+});
+
+app.delete('/api/comprovantes/:id', async (req, res) => {
+  try {
+    await dbInstance.deleteComprovante(req.params.id);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(404).json({ error: error.message || 'Comprovante não encontrado.' });
+  }
+});
+
+// === LANÇAMENTOS CB (modo local) ===
+app.get('/api/lancamentos-cb', async (req, res) => {
+  try {
+    const missaoId = String(req.header('X-Missao-Id') || 'local');
+    res.json(await dbInstance.getLancamentosCB(missaoId));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Erro ao carregar lançamentos CB.' });
+  }
+});
+
+app.post('/api/lancamentos-cb', async (req, res) => {
+  try {
+    const missaoId = String(req.header('X-Missao-Id') || 'local');
+    const novo = await dbInstance.createLancamentoCB(missaoId, {
+      membro_id: req.body.membro_id,
+      membro_nome_bruto: req.body.membro_nome_bruto,
+      data_recebimento: req.body.data_recebimento,
+      disponivel: req.body.disponivel,
+      valor_10: Number(req.body.valor_10) || 0,
+      valor_5: Number(req.body.valor_5) || 0,
+      observacao: req.body.observacao,
+      mensagem_enviada: req.body.mensagem_enviada ?? false,
+      data_ultimo_envio: req.body.data_ultimo_envio,
+    });
+    res.status(201).json(novo);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Erro ao criar lançamento CB.' });
+  }
+});
+
+app.put('/api/lancamentos-cb/:id', async (req, res) => {
+  try {
+    res.json(await dbInstance.updateLancamentoCB(req.params.id, req.body));
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Erro ao atualizar lançamento CB.' });
+  }
+});
+
+app.delete('/api/lancamentos-cb/:id', async (req, res) => {
+  try {
+    await dbInstance.deleteLancamentoCB(req.params.id);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(404).json({ error: error.message || 'Lançamento CB não encontrado.' });
   }
 });
 

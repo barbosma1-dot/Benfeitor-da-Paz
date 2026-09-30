@@ -1,12 +1,10 @@
-import { SupabaseDB, normalizeRefId, toUuid } from '../../src/db/supabase_db';
-import { ColetorAvisos } from '../../src/utils/avisosImportacao';
+import { SupabaseDB, normalizeRefId } from '../../src/db/supabase_db';
 import {
   ImportGrupoRowSchema, ImportMembroRowSchema, ImportLancamentoRowSchema,
   ImportBenfeitorRowSchema, ImportBenfeitoriaRowSchema, validarLote
 } from '../../src/schemas/schemas_providencia';
 import {
-  COMPROVANTES_BUCKET, sha256Hex, validarComprovante,
-  comprovantePublico, extensaoComprovante
+  validarComprovante,
 } from '../../src/storage/comprovantes';
 
 interface Env {
@@ -15,44 +13,21 @@ interface Env {
   GEMINI_API_KEY: string;
 }
 
-const COMPROVANTE_COLUMNS = [
-  'id', 'missao_id', 'lancamento_id', 'nome_original', 'mime_type',
-  'tamanho_bytes', 'sha256', 'storage_path', 'anexado_por', 'created_at', 'updated_at'
-].join(', ');
-
-function jsonResponse(body: unknown, headers: Record<string, string>, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers });
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
 }
-
-function missaoPermitida(
-  missaoId: string,
-  alvo: string | string[]
-): boolean {
-  if (alvo === 'all') return true;
-  if (Array.isArray(alvo)) return alvo.map(toUuid).includes(missaoId);
-  return toUuid(alvo) === missaoId;
-}
-
-// Sites autorizados a chamar esta API a partir de outro endereço (CORS).
-// O app chama a API no mesmo endereço em que está hospedado (não precisa de CORS);
-// a lista existe só para o portal e o próprio app. A permissão de abrir o app em
-// iframe fica em public/_headers (frame-ancestors).
-const ORIGENS_PERMITIDAS = [
-  'https://benfeitor-da-paz.pages.dev',
-  'https://portal-shalom.pages.dev'
-];
 
 export async function onRequest(context: { request: Request; env: Env; params: { path?: string[] }; waitUntil?: (promise: Promise<any>) => void }): Promise<Response> {
-  const origemRequisicao = context.request.headers.get('Origin') || '';
-  const headers: Record<string, string> = {
+  const headers = {
     'Content-Type': 'application/json',
-    'Vary': 'Origin',
+    'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Missao-Id'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Missao-Id',
+    'X-Frame-Options': 'ALLOWALL' // Permite renderização dentro do portal-shalom.pages.dev iframe
   };
-  if (ORIGENS_PERMITIDAS.includes(origemRequisicao)) {
-    headers['Access-Control-Allow-Origin'] = origemRequisicao;
-  }
 
   if (context.request.method === 'OPTIONS') {
     return new Response(null, { headers });
@@ -93,6 +68,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
   const method = context.request.method;
   const entity = pathSegments[0];
   const id = pathSegments[1];
+  const subEntity = pathSegments[2];
 
   // === 1. AUTENTICAÇÃO E VALIDAÇÃO DE ACESSO DO ADMINISTRADOR ===
   const authHeader = context.request.headers.get('Authorization');
@@ -236,177 +212,6 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }), { headers });
     }
 
-    // === COMPROVANTES DE LANÇAMENTOS CB ===
-    // Arquivos ficam sempre no bucket privado; o navegador só recebe os bytes
-    // depois que a autorização por missão já foi validada nesta função.
-    if (entity === 'comprovantes') {
-      if (method === 'GET' && id && pathSegments[2] === 'arquivo') {
-        const { data: comprovanteRaw, error } = await db.client
-          .from('comprovantes_cb')
-          .select(COMPROVANTE_COLUMNS)
-          .eq('id', id)
-          .maybeSingle();
-        if (error) throw error;
-        const comprovante: any = comprovanteRaw;
-        if (!comprovante || !missaoPermitida(comprovante.missao_id, missaoFilter)) {
-          return jsonResponse({ error: 'Comprovante não encontrado.' }, headers, 404);
-        }
-
-        const { data: arquivo, error: downloadError } = await db.client.storage
-          .from(COMPROVANTES_BUCKET)
-          .download(comprovante.storage_path);
-        if (downloadError || !arquivo) {
-          throw downloadError || new Error('Arquivo do comprovante não encontrado no Storage.');
-        }
-        const arquivoHeaders = {
-          'Content-Type': comprovante.mime_type,
-          'Content-Disposition': `inline; filename="${String(comprovante.nome_original).replace(/["\\\r\n]/g, '_')}"`,
-          'Cache-Control': 'private, no-store',
-          'X-Content-Type-Options': 'nosniff',
-          'Vary': 'Origin',
-          ...(headers['Access-Control-Allow-Origin']
-            ? { 'Access-Control-Allow-Origin': headers['Access-Control-Allow-Origin'] }
-            : {})
-        };
-        return new Response(await arquivo.arrayBuffer(), { headers: arquivoHeaders });
-      }
-
-      if (method === 'GET' && !id) {
-        const lancamentoId = url.searchParams.get('lancamento_id');
-        let query = db.client.from('comprovantes_cb').select(COMPROVANTE_COLUMNS);
-        if (missaoFilter !== 'all') {
-          query = Array.isArray(missaoFilter)
-            ? query.in('missao_id', missaoFilter.map(toUuid))
-            : query.eq('missao_id', toUuid(missaoFilter));
-        }
-        if (lancamentoId) query = query.eq('lancamento_id', lancamentoId);
-        const { data, error } = await query.order('created_at', { ascending: false });
-        if (error) throw error;
-        return jsonResponse((data || []).map(comprovantePublico), headers);
-      }
-
-      if (method === 'POST' && !id) {
-        const form = await context.request.formData();
-        const lancamentoId = String(form.get('lancamento_id') || '');
-        const file = form.get('file');
-        if (!lancamentoId || !(file instanceof File)) {
-          return jsonResponse({ error: 'Envie lancamento_id e um arquivo no campo file.' }, headers, 400);
-        }
-        const validationError = validarComprovante(file);
-        if (validationError) return jsonResponse({ error: validationError }, headers, 400);
-
-        const { data: lancamento, error: lancamentoError } = await db.client
-          .from('lancamentos_cb')
-          .select('id, missao_id')
-          .eq('id', lancamentoId)
-          .maybeSingle();
-        if (lancamentoError) throw lancamentoError;
-        if (!lancamento || !missaoPermitida(lancamento.missao_id, missaoFilter)) {
-          return jsonResponse({ error: 'Lançamento não encontrado ou sem acesso.' }, headers, 404);
-        }
-
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const sha256 = await sha256Hex(bytes);
-        const { data: existente, error: existenteError } = await db.client
-          .from('comprovantes_cb')
-          .select(COMPROVANTE_COLUMNS)
-          .eq('lancamento_id', lancamentoId)
-          .eq('sha256', sha256)
-          .maybeSingle();
-        if (existenteError) throw existenteError;
-        if (existente) return jsonResponse({ ...comprovantePublico(existente), duplicado: true }, headers);
-
-        const storagePath = `${lancamento.missao_id}/${lancamento.id}/${crypto.randomUUID()}.${extensaoComprovante(file.name)}`;
-        const { error: uploadError } = await db.client.storage
-          .from(COMPROVANTES_BUCKET)
-          .upload(storagePath, bytes, { contentType: file.type, upsert: false });
-        if (uploadError) throw uploadError;
-
-        const { data: criado, error: insertError } = await db.client
-          .from('comprovantes_cb')
-          .insert({
-            missao_id: lancamento.missao_id,
-            lancamento_id: lancamento.id,
-            nome_original: file.name,
-            mime_type: file.type,
-            tamanho_bytes: file.size,
-            sha256,
-            storage_path: storagePath,
-            anexado_por: email
-          })
-          .select(COMPROVANTE_COLUMNS)
-          .single();
-        if (insertError) {
-          await db.client.storage.from(COMPROVANTES_BUCKET).remove([storagePath]);
-          throw insertError;
-        }
-        return jsonResponse(comprovantePublico(criado), headers, 201);
-      }
-
-      if (id && (method === 'PUT' || method === 'DELETE')) {
-        const { data: atualRaw, error: atualError } = await db.client
-          .from('comprovantes_cb')
-          .select(COMPROVANTE_COLUMNS)
-          .eq('id', id)
-          .maybeSingle();
-        if (atualError) throw atualError;
-        const atual: any = atualRaw;
-        if (!atual || !missaoPermitida(atual.missao_id, missaoFilter)) {
-          return jsonResponse({ error: 'Comprovante não encontrado.' }, headers, 404);
-        }
-
-        if (method === 'DELETE') {
-          const { error: removeRowError } = await db.client.from('comprovantes_cb').delete().eq('id', id);
-          if (removeRowError) throw removeRowError;
-          await db.client.storage.from(COMPROVANTES_BUCKET).remove([atual.storage_path]);
-          return jsonResponse({ success: true }, headers);
-        }
-
-        const form = await context.request.formData();
-        const file = form.get('file');
-        if (!(file instanceof File)) return jsonResponse({ error: 'Envie um arquivo no campo file.' }, headers, 400);
-        const validationError = validarComprovante(file);
-        if (validationError) return jsonResponse({ error: validationError }, headers, 400);
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const sha256 = await sha256Hex(bytes);
-        const { data: duplicado, error: duplicadoError } = await db.client
-          .from('comprovantes_cb')
-          .select('id')
-          .eq('lancamento_id', atual.lancamento_id)
-          .eq('sha256', sha256)
-          .neq('id', id)
-          .maybeSingle();
-        if (duplicadoError) throw duplicadoError;
-        if (duplicado) return jsonResponse({ error: 'Este arquivo já está anexado a este lançamento.' }, headers, 409);
-
-        const novoPath = `${atual.missao_id}/${atual.lancamento_id}/${crypto.randomUUID()}.${extensaoComprovante(file.name)}`;
-        const { error: uploadError } = await db.client.storage
-          .from(COMPROVANTES_BUCKET)
-          .upload(novoPath, bytes, { contentType: file.type, upsert: false });
-        if (uploadError) throw uploadError;
-        const { data: atualizado, error: updateError } = await db.client
-          .from('comprovantes_cb')
-          .update({
-            nome_original: file.name,
-            mime_type: file.type,
-            tamanho_bytes: file.size,
-            sha256,
-            storage_path: novoPath,
-            anexado_por: email,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', id)
-          .select(COMPROVANTE_COLUMNS)
-          .single();
-        if (updateError) {
-          await db.client.storage.from(COMPROVANTES_BUCKET).remove([novoPath]);
-          throw updateError;
-        }
-        await db.client.storage.from(COMPROVANTES_BUCKET).remove([atual.storage_path]);
-        return jsonResponse(comprovantePublico(atualizado), headers);
-      }
-    }
-
     // === 3. TABELAS ADMINISTRATIVAS DO CRM ===
 
     // REGIONAIS CRUD
@@ -443,7 +248,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         const body: any = await context.request.json();
         const created = await db.createMissao(body.regional_id, body.nome, body.cidade, body.estado);
         // Criar configuração em branco padrão para a missão
-        await db.setSettings(created.id, 'https://wopsh.pages.dev/api/membros', '');
+        await db.setSettings(created.id, 'https://wopsh.pages.dev/api/membros', 'wopsh-secret-key-123');
         return new Response(JSON.stringify(created), { status: 201, headers });
       }
       if (id && method === 'PUT') {
@@ -688,10 +493,6 @@ export async function onRequest(context: { request: Request; env: Env; params: {
 
       if (!id && method === 'POST') {
         const body: any = await context.request.json();
-        // Ano do grupo (a tabela é por ano). Sem ano válido, o banco assume o ano atual.
-        const anoGrupo = Number.isInteger(Number(body.ano)) && Number(body.ano) >= 2000 && Number(body.ano) <= 2100
-          ? Number(body.ano)
-          : undefined;
         const newG = await db.createGrupo(targetMissaoId, {
           nome: body.nome,
           tipo: body.tipo,
@@ -699,17 +500,14 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           formador_pastor_nome: body.formador_pastor_nome,
           data_inicio: body.data_inicio,
           data_encerramento: body.data_encerramento,
-          grupo_difusao: body.grupo_difusao ?? false,
-          ...(anoGrupo !== undefined ? { ano: anoGrupo } : {})
-        } as any);
+          grupo_difusao: body.grupo_difusao ?? false
+        });
         return new Response(JSON.stringify(newG), { status: 201, headers });
       }
 
       if (id && method === 'PUT') {
         const body: any = await context.request.json();
-        // O ano de um grupo existente não muda por aqui (evita conflito com a chave única missão+nome+ano).
-        const { ano: _anoIgnorado, ...bodySemAno } = body;
-        const updated = await db.updateGrupo(id, bodySemAno);
+        const updated = await db.updateGrupo(id, body);
         return new Response(JSON.stringify(updated), { headers });
       }
 
@@ -775,11 +573,76 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       }
     }
 
-    // CADASTRO DE MEMBROS POR ANO (somente leitura) — base do Resumo da Providência de cada ano
-    if (entity === 'membros-ano' && !id && method === 'GET') {
-      const ano = Number(url.searchParams.get('ano')) || new Date().getFullYear();
-      const list = await db.getMembrosAno(missaoFilter, ano);
-      return new Response(JSON.stringify(list), { headers });
+    // COMPROVANTES DOS LANÇAMENTOS CB
+    if (entity === 'comprovantes') {
+      if (!id && method === 'GET') {
+        const lancamentoId = url.searchParams.get('lancamento_id') || undefined;
+        const list = await db.getComprovantes(missaoFilter, lancamentoId);
+        return new Response(JSON.stringify(list), { headers });
+      }
+
+      if (!id && method === 'POST') {
+        const form = await context.request.formData();
+        const lancamentoId = String(form.get('lancamento_id') || '');
+        const fileValue = form.get('file');
+        if (!lancamentoId || !(fileValue instanceof File)) {
+          return new Response(JSON.stringify({ error: 'lancamento_id e file são obrigatórios.' }), { status: 400, headers });
+        }
+        const erro = validarComprovante(fileValue.name, fileValue.type, fileValue.size);
+        if (erro) return new Response(JSON.stringify({ error: erro }), { status: 400, headers });
+
+        const dados = new Uint8Array(await fileValue.arrayBuffer());
+        const resultado = await db.createComprovante(targetMissaoId, lancamentoId, dados, {
+          nome_original: fileValue.name,
+          mime_type: fileValue.type || 'application/octet-stream',
+          sha256: await sha256Hex(dados),
+          anexado_por: email,
+        });
+        return new Response(JSON.stringify({
+          ...resultado.comprovante,
+          duplicado: resultado.duplicado,
+        }), { status: resultado.duplicado ? 200 : 201, headers });
+      }
+
+      if (id && subEntity === 'arquivo' && method === 'GET') {
+        const autorizado = (await db.getComprovantes(missaoFilter)).some(c => c.id === id);
+        if (!autorizado) return new Response(JSON.stringify({ error: 'Comprovante não encontrado.' }), { status: 404, headers });
+        const item = await db.getComprovanteArquivo(id);
+        return new Response(item.arquivo, {
+          headers: {
+            ...headers,
+            'Content-Type': item.mime_type,
+            'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(item.nome_original)}`,
+          },
+        });
+      }
+
+      if (id && method === 'PUT') {
+        const autorizado = (await db.getComprovantes(missaoFilter)).some(c => c.id === id);
+        if (!autorizado) return new Response(JSON.stringify({ error: 'Comprovante não encontrado.' }), { status: 404, headers });
+        const form = await context.request.formData();
+        const fileValue = form.get('file');
+        if (!(fileValue instanceof File)) {
+          return new Response(JSON.stringify({ error: 'file é obrigatório.' }), { status: 400, headers });
+        }
+        const erro = validarComprovante(fileValue.name, fileValue.type, fileValue.size);
+        if (erro) return new Response(JSON.stringify({ error: erro }), { status: 400, headers });
+        const dados = new Uint8Array(await fileValue.arrayBuffer());
+        const atualizado = await db.updateComprovante(id, dados, {
+          nome_original: fileValue.name,
+          mime_type: fileValue.type || 'application/octet-stream',
+          sha256: await sha256Hex(dados),
+          anexado_por: email,
+        });
+        return new Response(JSON.stringify(atualizado), { headers });
+      }
+
+      if (id && method === 'DELETE') {
+        const autorizado = (await db.getComprovantes(missaoFilter)).some(c => c.id === id);
+        if (!autorizado) return new Response(JSON.stringify({ error: 'Comprovante não encontrado.' }), { status: 404, headers });
+        await db.deleteComprovante(id);
+        return new Response(JSON.stringify({ success: true }), { headers });
+      }
     }
 
     // METAS PROVIDÊNCIA (VALOR PREVISTO mensal — só existe para CAL-10%, CAL-5%, OBRA-10%
@@ -818,9 +681,6 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         benfeitores: 0, benfeitorias: 0, benfeitorias_confirmadas: 0,
         avisos: [] as string[]
       };
-      // Avisos repetidos (ex.: ~160 membros com grupo fora do cadastro) são agrupados por tipo e por grupo/nome.
-      const coletor = new ColetorAvisos();
-      const avisosOutros: string[] = [];
 
       if (!Array.isArray(body?.grupos) || !Array.isArray(body?.membros) || !Array.isArray(body?.lancamentos)) {
         return new Response(JSON.stringify({
@@ -837,28 +697,14 @@ export async function onRequest(context: { request: Request; env: Env; params: {
       const gruposValidados = validarLote(ImportGrupoRowSchema, body.grupos);
       const membrosValidados = validarLote(ImportMembroRowSchema, body.membros);
       const lancamentosValidados = validarLote(ImportLancamentoRowSchema, body.lancamentos);
-      for (const i of gruposValidados.issues) coletor.add('dado_grupo', 'Grupos com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
-      for (const i of membrosValidados.issues) coletor.add('dado_membro', 'Membros com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
-      for (const i of lancamentosValidados.issues) coletor.add('dado_lancamento', 'Lançamentos com dado fora do esperado', i.mensagem, `item ${i.linha + 1}`);
+      relatorio.avisos.push(
+        ...gruposValidados.issues.map(i => `Grupo (item ${i.linha + 1} do lote): ${i.mensagem}`),
+        ...membrosValidados.issues.map(i => `Membro (item ${i.linha + 1} do lote): ${i.mensagem}`),
+        ...lancamentosValidados.issues.map(i => `Lançamento (item ${i.linha + 1} do lote): ${i.mensagem}`)
+      );
 
-      // Ano do cadastro deste arquivo (a tela envia; sem ele, assume o ano atual).
-      const anoCadastro = Number.isInteger(Number(body.ano_cadastro)) && Number(body.ano_cadastro) >= 2000 && Number(body.ano_cadastro) <= 2100
-        ? Number(body.ano_cadastro)
-        : new Date().getFullYear();
-
-      // Proteção: esta importação regrava o cadastro ATUAL de membros (membros_obra). Um arquivo de
-      // ano anterior ao mais recente já cadastrado (ex.: 2024 ou 2025) sobrescreveria o cadastro de 2026.
-      const anoMaisRecente = await db.getAnoMaisRecenteMembros(targetMissaoId);
-      if (anoMaisRecente !== null && anoCadastro < anoMaisRecente) {
-        return new Response(JSON.stringify({
-          erro: `Este arquivo é de ${anoCadastro}, mas o cadastro mais recente é ${anoMaisRecente}. ` +
-                `Importar por aqui sobrescreveria o cadastro atual. Nada foi gravado. ` +
-                `Para anos anteriores, o cadastro por ano é preenchido à parte.`
-        }), { status: 400, headers });
-      }
-
-      // 1. Grupos (por ano)
-      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, gruposValidados.validos, anoCadastro);
+      // 1. Grupos
+      const mapaGrupos = await db.upsertGruposBatch(targetMissaoId, gruposValidados.validos);
       relatorio.grupos = mapaGrupos.size;
 
       // 2. Membros (resolvendo grupo_id por fuzzy match simples contra os grupos importados)
@@ -873,35 +719,13 @@ export async function onRequest(context: { request: Request; env: Env; params: {
               if (nomeGrupo.includes(chave) || chave.includes(nomeGrupo)) { grupo_id = gid; break; }
             }
           }
-          if (!grupo_id) coletor.add('grupo_nao_encontrado', 'Membros cujo grupo não está no "Cadastro de Grupos"', String(m.grupo_nome), m.nome);
+          if (!grupo_id) relatorio.avisos.push(`Membro "${m.nome}": grupo "${m.grupo_nome}" não encontrado.`);
         }
         const { grupo_nome, ...resto } = m;
         return { ...resto, grupo_id };
       });
       const membrosResultado = await db.upsertMembrosBatch(targetMissaoId, membrosComGrupo);
       relatorio.membros = membrosResultado.length;
-
-      // 2b. Nome original do grupo (texto da planilha) -> membros_ano.grupo_nome do ano informado.
-      // Não altera grupo_id: é só para não perder a informação de quem está em grupo não cadastrado.
-      if (Number.isInteger(anoCadastro)) {
-        const grupoPorRef = new Map<string, string>();
-        const grupoPorNome = new Map<string, string>();
-        for (const m of membrosValidados.validos as any[]) {
-          const g = m.grupo_nome ? String(m.grupo_nome).trim() : '';
-          if (!g) continue;
-          const rk = normalizeRefId(m.ref_externo_id);
-          if (rk) grupoPorRef.set(rk, g);
-          else grupoPorNome.set(String(m.nome).trim().toLowerCase(), g);
-        }
-        const itens: { membro_id: string; grupo_nome: string }[] = [];
-        for (const r of membrosResultado) {
-          const rk = normalizeRefId(r.refExternoId);
-          const g = (rk && grupoPorRef.get(rk)) || grupoPorNome.get(r.nome.trim().toLowerCase());
-          if (g) itens.push({ membro_id: r.id, grupo_nome: g });
-        }
-        const g = await db.gravarGrupoNomeAno(targetMissaoId, anoCadastro, itens);
-        relatorio.grupo_nome_ano = { ano: anoCadastro, atualizados: g.atualizados, sem_cadastro_no_ano: g.semCadastroNoAno };
-      }
 
       // 3. Lançamentos CB (resolvendo membro_id por ref_externo_id/nome; fallback membro_nome_bruto)
       // Normaliza o ID igual ao Cadastro de Membros: "03" (como aparece em
@@ -936,7 +760,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         } else if (l.membro_nome_bruto && porNome.has(String(l.membro_nome_bruto).trim().toLowerCase())) {
           membro_id = porNome.get(String(l.membro_nome_bruto).trim().toLowerCase());
         }
-        if (!membro_id) coletor.add('lancamento_sem_membro', 'Lançamentos sem membro correspondente (gravados como texto bruto)', String(l.membro_nome_bruto || l.membro_ref_externo_id || '(sem identificação)'), l.data_recebimento || undefined);
+        if (!membro_id) relatorio.avisos.push(`Lançamento "${l.membro_nome_bruto || l.membro_ref_externo_id || '(sem identificação)'}": membro não encontrado, gravado como texto bruto.`);
         return {
           membro_id,
           membro_nome_bruto: membro_id ? undefined : (l.membro_nome_bruto || l.membro_ref_externo_id),
@@ -961,11 +785,11 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         // Avisos agrupados (uma linha por tipo), não um por item.
         if (benfeitoresValidados.issues.length > 0) {
           const i = benfeitoresValidados.issues[0];
-          avisosOutros.push(`Benfeitores: ${benfeitoresValidados.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+          relatorio.avisos.push(`Benfeitores: ${benfeitoresValidados.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
         }
         if (benfeitoriasValidadas.issues.length > 0) {
           const i = benfeitoriasValidadas.issues[0];
-          avisosOutros.push(`Lançamentos de benfeitores: ${benfeitoriasValidadas.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
+          relatorio.avisos.push(`Lançamentos de benfeitores: ${benfeitoriasValidadas.issues.length} item(ns) fora do esperado (ex.: item ${i.linha + 1}: ${i.mensagem}).`);
         }
 
         const relBenf = await db.importarBenfeitoresProvidencia(
@@ -974,13 +798,8 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         relatorio.benfeitores = relBenf.benfeitores;
         relatorio.benfeitorias = relBenf.benfeitorias;
         relatorio.benfeitorias_confirmadas = relBenf.benfeitorias_confirmadas;
-        avisosOutros.push(...relBenf.avisos);
+        relatorio.avisos.push(...relBenf.avisos);
       }
-
-      // Monta os avisos: estruturados/agrupados (telas novas) + texto compacto (clientes antigos).
-      relatorio.avisos_agrupados = coletor.agrupados();
-      relatorio.avisos_outros = avisosOutros;
-      relatorio.avisos = [...coletor.linhas(), ...avisosOutros];
 
       return new Response(JSON.stringify(relatorio), { status: 201, headers });
     }
@@ -1121,12 +940,6 @@ export async function onRequest(context: { request: Request; env: Env; params: {
             { nome: 'Catarina de Sena Rocha', ref_externo_id: 'wop-05', telefone: '(85) 99911-2233', email: 'catarina.sena@wopsh.pages.dev' }
           ];
         } else {
-          if (!settings.wopsh_api_key || !settings.wopsh_api_key.trim()) {
-            return new Response(
-              JSON.stringify({ error: 'Chave do wopsh não cadastrada. Cadastre em Membros → Configurações → Conexão wopsh.' }),
-              { status: 400, headers }
-            );
-          }
           try {
             const response = await fetch(settings.wopsh_api_url, {
               headers: {
@@ -1160,23 +973,12 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     if (entity === 'settings') {
       if (method === 'GET') {
         const settings = await db.getSettings(targetMissaoId);
-        // A chave nunca volta para o navegador: só informamos se já existe uma cadastrada.
-        return new Response(
-          JSON.stringify({
-            wopsh_api_url: settings.wopsh_api_url,
-            wopsh_api_key: '',
-            wopsh_api_key_definida: !!(settings.wopsh_api_key && settings.wopsh_api_key.trim())
-          }),
-          { headers }
-        );
+        return new Response(JSON.stringify(settings), { headers });
       }
 
       if (method === 'POST') {
         const body: any = await context.request.json();
-        const atual = await db.getSettings(targetMissaoId);
-        const novaChave = typeof body.wopsh_api_key === 'string' ? body.wopsh_api_key.trim() : '';
-        // Campo vazio = manter a chave já cadastrada.
-        await db.setSettings(targetMissaoId, body.wopsh_api_url, novaChave || atual.wopsh_api_key);
+        await db.setSettings(targetMissaoId, body.wopsh_api_url, body.wopsh_api_key);
         return new Response(JSON.stringify({ success: true }), { headers });
       }
     }

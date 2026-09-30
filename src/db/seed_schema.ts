@@ -1,7 +1,7 @@
 import { 
   Benfeitor, TipoBenfeitoria, Benfeitoria, Interacao, Oracao, 
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
-  CampanhaPromocao, CampanhaConversao
+  CampanhaPromocao, CampanhaConversao, LancamentoCB, ComprovanteCB
 } from '../types.js';
 
 export interface Schema {
@@ -16,6 +16,8 @@ export interface Schema {
   envios_mensais: EnvioMensal[];
   campanhas_promocao: CampanhaPromocao[];
   campanha_conversoes: CampanhaConversao[];
+  lancamentos_cb: LancamentoCB[];
+  comprovantes_cb: ComprovanteCB[];
   settings: {
     wopsh_api_url: string;
     wopsh_api_key: string;
@@ -153,9 +155,9 @@ export function seedData(): Schema {
   ];
 
   const membros_obra: MembroObra[] = [
-    { id: 'membro1', nome: 'Felipe Ribeiro Cruz', ref_externo_id: 'wop-01', telefone: '(85) 99777-1122', email: 'felipe.cruz@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z' },
-    { id: 'membro2', nome: 'Gabriela Vasconcelos', ref_externo_id: 'wop-02', telefone: '(85) 98888-2233', email: 'gabriela.v@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z' },
-    { id: 'membro3', nome: 'Rodrigo Medeiros', ref_externo_id: 'wop-03', telefone: '(85) 98111-4455', email: 'rodrigo.m@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z' }
+    { id: 'membro1', nome: 'Felipe Ribeiro Cruz', ref_externo_id: 'wop-01', telefone: '(85) 99777-1122', email: 'felipe.cruz@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z', situacao: 'ativo', is_formador_comunitario: false, is_formador_assistente: false, is_formador_pessoal: false, is_pastor_grupo: false, is_nucleo_grupo: false, is_acompanhador_vocacional: false, is_vocacionado: false },
+    { id: 'membro2', nome: 'Gabriela Vasconcelos', ref_externo_id: 'wop-02', telefone: '(85) 98888-2233', email: 'gabriela.v@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z', situacao: 'ativo', is_formador_comunitario: false, is_formador_assistente: false, is_formador_pessoal: false, is_pastor_grupo: false, is_nucleo_grupo: false, is_acompanhador_vocacional: false, is_vocacionado: false },
+    { id: 'membro3', nome: 'Rodrigo Medeiros', ref_externo_id: 'wop-03', telefone: '(85) 98111-4455', email: 'rodrigo.m@wopsh.pages.dev', data_sincronizacao: '2026-07-13T09:00:00.000Z', situacao: 'ativo', is_formador_comunitario: false, is_formador_assistente: false, is_formador_pessoal: false, is_pastor_grupo: false, is_nucleo_grupo: false, is_acompanhador_vocacional: false, is_vocacionado: false }
   ];
 
   const campanha_conversoes: CampanhaConversao[] = [
@@ -185,6 +187,8 @@ export function seedData(): Schema {
     envios_mensais,
     campanhas_promocao: DEFAULT_CAMPANHAS,
     campanha_conversoes,
+    lancamentos_cb: [],
+    comprovantes_cb: [],
     settings: {
       wopsh_api_url: 'https://wopsh.pages.dev/api/membros',
       wopsh_api_key: 'wopsh-sync-secret-key-1234'

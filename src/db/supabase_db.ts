@@ -4,8 +4,10 @@ import {
   MensagemPadrao, MembroObra, NotificacaoPendente, EnvioMensal, 
   CampanhaPromocao, CampanhaConversao, DashboardStats, StatusBenfeitor,
   StatusNotificacao, StatusEnvio, Regional, Missao, UsuarioAdmin, UsuarioMissao,
-  NivelAcesso, UsuarioRegional, Grupo, LancamentoCB, MetaProvidencia, SecaoMeta
+  NivelAcesso, UsuarioRegional, Grupo, LancamentoCB, MetaProvidencia, SecaoMeta,
+  ComprovanteCB
 } from '../types.js';
+import { nomeComprovanteSeguro } from '../storage/comprovantes.js';
 
 // Função para gerar UUIDs determinísticos a partir de IDs texto simples do Mock (ex: 'b1' -> UUID válido)
 export function toUuid(id: string): string {
@@ -392,7 +394,10 @@ export class SupabaseDB {
 
   // === SCOPED GETTERS ===
   public async getBenfeitores(missaoId: MissaoFilter): Promise<Benfeitor[]> {
-    const data = await this.selectAllPaged('benfeitores', missaoId, 'nome', true);
+    let query = this.client.from('benfeitores').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('nome', { ascending: true });
+    if (error) throw error;
     return this.assinarBenfeitores(data || []);
   }
 
@@ -440,12 +445,19 @@ export class SupabaseDB {
   }
 
   public async getInteracoes(missaoId: MissaoFilter): Promise<Interacao[]> {
-    const data = await this.selectAllPaged('interacoes', missaoId, 'data');
+    let query = this.client.from('interacoes').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('data', { ascending: false });
+    if (error) throw error;
     return this.assinarInteracoes(data || []);
   }
 
   public async getOracoes(missaoId: MissaoFilter): Promise<Oracao[]> {
-    return this.selectAllPaged('oracoes', missaoId, 'data');
+    let query = this.client.from('oracoes').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('data', { ascending: false });
+    if (error) throw error;
+    return data || [];
   }
 
   public async getMensagens(missaoId: MissaoFilter): Promise<MensagemPadrao[]> {
@@ -457,7 +469,11 @@ export class SupabaseDB {
   }
 
   public async getMembros(missaoId: MissaoFilter): Promise<MembroObra[]> {
-    return this.selectAllPaged('membros_obra', missaoId, 'nome', true);
+    let query = this.client.from('membros_obra').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('nome');
+    if (error) throw error;
+    return data || [];
   }
 
   /**
@@ -482,11 +498,19 @@ export class SupabaseDB {
   }
 
   public async getNotificacoes(missaoId: MissaoFilter): Promise<NotificacaoPendente[]> {
-    return this.selectAllPaged('notificacoes_pendentes', missaoId, 'data_gatilho');
+    let query = this.client.from('notificacoes_pendentes').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('data_gatilho', { ascending: false });
+    if (error) throw error;
+    return data || [];
   }
 
   public async getEnvios(missaoId: MissaoFilter): Promise<EnvioMensal[]> {
-    return this.selectAllPaged('envios_mensais', missaoId, 'data_envio');
+    let query = this.client.from('envios_mensais').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query.order('data_envio', { ascending: false });
+    if (error) throw error;
+    return data || [];
   }
 
   public async getCampanhas(missaoId: MissaoFilter): Promise<CampanhaPromocao[]> {
@@ -498,7 +522,11 @@ export class SupabaseDB {
   }
 
   public async getConversoes(missaoId: MissaoFilter): Promise<CampanhaConversao[]> {
-    return this.selectAllPaged('campanha_conversoes', missaoId, 'id', true);
+    let query = this.client.from('campanha_conversoes').select('*');
+    query = applyMissaoFilter(query, missaoId);
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
   }
 
   // === SCOPED CRUD OPERATIONS ===
@@ -764,9 +792,7 @@ export class SupabaseDB {
       formador_pastor_nome: g.formador_pastor_nome || null,
       data_inicio: g.data_inicio || null,
       data_encerramento: g.data_encerramento || null,
-      grupo_difusao: g.grupo_difusao ?? false,
-      // A tabela grupos é por ano (unique missao+nome+ano, ano NOT NULL). Sem ano informado, usa o ano atual.
-      ano: (g as any).ano ?? new Date().getFullYear()
+      grupo_difusao: g.grupo_difusao ?? false
     }]).select().single();
     if (error) throw error;
     return data;
@@ -795,72 +821,6 @@ export class SupabaseDB {
     const { data, error } = await query;
     if (error) throw error;
     return data || [];
-  }
-
-  // Cadastro de membros POR ANO (tipo, grupo, entrada/saída de cada ano). Usado pelo Resumo
-  // da Providência para reproduzir a classificação CAL/OBRA e as contagens do ano escolhido.
-  public async getMembrosAno(missaoId: MissaoFilter, ano: number): Promise<any[]> {
-    const out: any[] = [];
-    const pagina = 1000;
-    for (let from = 0; ; from += pagina) {
-      let query = this.client.from('membros_ano').select('*').eq('ano', ano);
-      query = applyMissaoFilter(query, missaoId);
-      const { data, error } = await query.order('id').range(from, from + pagina - 1);
-      if (error) throw error;
-      out.push(...(data || []));
-      if (!data || data.length < pagina) break;
-    }
-    return out;
-  }
-
-  // Guarda o NOME ORIGINAL do grupo (texto da planilha) em membros_ano.grupo_nome, no ano informado.
-  // Serve para não perder a informação de grupo quando o grupo ainda não está em Cadastro de Grupos.
-  // Só ATUALIZA linhas que já existem em membros_ano (não cria cadastro de ano novo) e só mexe na
-  // coluna grupo_nome. Poucas chamadas: 1 leitura + gravações em blocos de 500.
-  public async gravarGrupoNomeAno(
-    missaoId: string,
-    ano: number,
-    itens: { membro_id: string; grupo_nome: string }[]
-  ): Promise<{ atualizados: number; semCadastroNoAno: number }> {
-    const missao = toUuid(missaoId);
-    if (itens.length === 0) return { atualizados: 0, semCadastroNoAno: 0 };
-    const existentes = new Set<string>();
-    const pagina = 1000;
-    for (let from = 0; ; from += pagina) {
-      const { data, error } = await this.client
-        .from('membros_ano')
-        .select('membro_id')
-        .eq('missao_id', missao)
-        .eq('ano', ano)
-        .order('id')
-        .range(from, from + pagina - 1);
-      if (error) throw error;
-      (data || []).forEach((r: any) => existentes.add(r.membro_id));
-      if (!data || data.length < pagina) break;
-    }
-    const linhas = itens
-      .filter(i => existentes.has(i.membro_id))
-      .map(i => ({ missao_id: missao, membro_id: i.membro_id, ano, grupo_nome: i.grupo_nome, atualizado_em: new Date().toISOString() }));
-    for (let i = 0; i < linhas.length; i += 500) {
-      const { error } = await this.client
-        .from('membros_ano')
-        .upsert(linhas.slice(i, i + 500), { onConflict: 'membro_id,ano' });
-      if (error) throw error;
-    }
-    return { atualizados: linhas.length, semCadastroNoAno: itens.length - linhas.length };
-  }
-
-  // Ano mais recente com cadastro em membros_ano (1 consulta). A importação pela tela só pode
-  // sobrescrever o cadastro atual (membros_obra) quando o arquivo é desse ano.
-  public async getAnoMaisRecenteMembros(missaoId: string): Promise<number | null> {
-    const { data, error } = await this.client
-      .from('membros_ano')
-      .select('ano')
-      .eq('missao_id', toUuid(missaoId))
-      .order('ano', { ascending: false })
-      .limit(1);
-    if (error) throw error;
-    return data && data.length > 0 ? Number(data[0].ano) : null;
   }
 
   public async upsertMetaProvidencia(missaoId: string, m: { ano: number; mes: number; secao: SecaoMeta; valor_previsto: number }): Promise<MetaProvidencia> {
@@ -908,10 +868,9 @@ export class SupabaseDB {
   // Upsert em lote usado pela importação da Planilha da Providência.
   // Casa por (missao_id, nome) — sem match exato, cria um grupo novo.
   // Retorna um mapa nome (lowercase/trim) -> id, para a etapa de membros resolver grupo_id.
-  // Os grupos são POR ANO (unique missao_id + nome + ano). O mapa devolvido (nome -> id) é só do ano informado.
-  public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[], ano: number): Promise<Map<string, string>> {
+  public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[]): Promise<Map<string, string>> {
     const missao = toUuid(missaoId);
-    const existentes = (await this.fetchAllRows('grupos', 'id, nome, ano', missao)).filter((g: any) => Number(g.ano) === ano);
+    const existentes = await this.fetchAllRows('grupos', 'id, nome', missao);
 
     const porNome = new Map<string, string>();
     existentes.forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
@@ -930,8 +889,7 @@ export class SupabaseDB {
         formador_pastor_nome: g.formador_pastor_nome || null,
         data_inicio: g.data_inicio || null,
         data_encerramento: g.data_encerramento || null,
-        grupo_difusao: g.grupo_difusao ?? false,
-        ano
+        grupo_difusao: g.grupo_difusao ?? false
       };
       if (porNome.has(chave)) {
         const id = porNome.get(chave)!;
@@ -1190,6 +1148,163 @@ export class SupabaseDB {
       if (error) throw error;
     }
     return rows.length;
+  }
+
+  // === COMPROVANTES DOS LANÇAMENTOS CB ===
+
+  private static readonly COMPROVANTES_BUCKET = 'comprovantes-cb';
+  private readonly comprovanteColumns =
+    'id, lancamento_id, missao_id, nome_original, mime_type, tamanho_bytes, sha256, anexado_por, created_at';
+
+  public async getComprovantes(
+    missaoId: MissaoFilter,
+    lancamentoId?: string,
+  ): Promise<ComprovanteCB[]> {
+    let query: any = this.client
+      .from('comprovantes_cb')
+      .select(this.comprovanteColumns)
+      .order('created_at', { ascending: false });
+    query = applyMissaoFilter(query, missaoId);
+    if (lancamentoId) query = query.eq('lancamento_id', toUuid(lancamentoId));
+    const { data, error } = await query;
+    if (error) throw error;
+    return (data || []).map((c: any) => ({
+      ...c,
+      tamanho_bytes: Number(c.tamanho_bytes || 0),
+    }));
+  }
+
+  private async getComprovanteById(id: string): Promise<any> {
+    const { data, error } = await this.client
+      .from('comprovantes_cb')
+      .select('*')
+      .eq('id', toUuid(id))
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  public async createComprovante(
+    missaoId: string,
+    lancamentoId: string,
+    arquivo: Uint8Array,
+    dados: Pick<ComprovanteCB, 'nome_original' | 'mime_type' | 'sha256' | 'anexado_por'>,
+  ): Promise<{ comprovante: ComprovanteCB; duplicado: boolean }> {
+    const missao = toUuid(missaoId);
+    const lancamento = toUuid(lancamentoId);
+
+    const { data: lancamentoRow, error: lancamentoError } = await this.client
+      .from('lancamentos_cb')
+      .select('id, missao_id')
+      .eq('id', lancamento)
+      .maybeSingle();
+    if (lancamentoError) throw lancamentoError;
+    if (!lancamentoRow || lancamentoRow.missao_id !== missao) {
+      throw new Error('Lançamento não encontrado ou não pertence à missão selecionada.');
+    }
+
+    const { data: existente, error: buscaError } = await this.client
+      .from('comprovantes_cb')
+      .select(this.comprovanteColumns)
+      .eq('missao_id', missao)
+      .eq('lancamento_id', lancamento)
+      .eq('sha256', dados.sha256)
+      .maybeSingle();
+    if (buscaError) throw buscaError;
+    if (existente) {
+      return {
+        comprovante: { ...existente, tamanho_bytes: Number(existente.tamanho_bytes || 0) },
+        duplicado: true,
+      };
+    }
+
+    const storagePath =
+      `${missao}/${lancamento}/${crypto.randomUUID()}-${nomeComprovanteSeguro(dados.nome_original)}`;
+    const upload = await this.client.storage
+      .from(SupabaseDB.COMPROVANTES_BUCKET)
+      .upload(storagePath, arquivo, { contentType: dados.mime_type, upsert: false });
+    if (upload.error) throw upload.error;
+
+    const { data, error } = await this.client
+      .from('comprovantes_cb')
+      .insert({
+        missao_id: missao,
+        lancamento_id: lancamento,
+        nome_original: dados.nome_original,
+        mime_type: dados.mime_type,
+        tamanho_bytes: arquivo.byteLength,
+        sha256: dados.sha256,
+        storage_path: storagePath,
+        anexado_por: dados.anexado_por,
+      })
+      .select(this.comprovanteColumns)
+      .single();
+    if (error) {
+      await this.client.storage.from(SupabaseDB.COMPROVANTES_BUCKET).remove([storagePath]);
+      throw error;
+    }
+    return {
+      comprovante: { ...data, tamanho_bytes: Number(data.tamanho_bytes || 0) },
+      duplicado: false,
+    };
+  }
+
+  public async getComprovanteArquivo(id: string): Promise<{ arquivo: Blob; mime_type: string; nome_original: string }> {
+    const row = await this.getComprovanteById(id);
+    const { data, error } = await this.client.storage
+      .from(SupabaseDB.COMPROVANTES_BUCKET)
+      .download(row.storage_path);
+    if (error) throw error;
+    return { arquivo: data, mime_type: row.mime_type, nome_original: row.nome_original };
+  }
+
+  public async updateComprovante(
+    id: string,
+    arquivo: Uint8Array,
+    dados: Pick<ComprovanteCB, 'nome_original' | 'mime_type' | 'sha256' | 'anexado_por'>,
+  ): Promise<ComprovanteCB> {
+    const row = await this.getComprovanteById(id);
+    const { data: duplicado, error: buscaError } = await this.client
+      .from('comprovantes_cb')
+      .select('id')
+      .eq('lancamento_id', row.lancamento_id)
+      .eq('sha256', dados.sha256)
+      .neq('id', row.id)
+      .maybeSingle();
+    if (buscaError) throw buscaError;
+    if (duplicado) throw new Error('Este arquivo já está anexado a este lançamento.');
+
+    const upload = await this.client.storage
+      .from(SupabaseDB.COMPROVANTES_BUCKET)
+      .update(row.storage_path, arquivo, { contentType: dados.mime_type, upsert: true });
+    if (upload.error) throw upload.error;
+
+    const { data, error } = await this.client
+      .from('comprovantes_cb')
+      .update({
+        nome_original: dados.nome_original,
+        mime_type: dados.mime_type,
+        tamanho_bytes: arquivo.byteLength,
+        sha256: dados.sha256,
+        anexado_por: dados.anexado_por,
+      })
+      .eq('id', row.id)
+      .select(this.comprovanteColumns)
+      .single();
+    if (error) throw error;
+    return { ...data, tamanho_bytes: Number(data.tamanho_bytes || 0) };
+  }
+
+  public async deleteComprovante(id: string): Promise<void> {
+    const row = await this.getComprovanteById(id);
+    const { error } = await this.client.from('comprovantes_cb').delete().eq('id', row.id);
+    if (error) throw error;
+    const storageError = await this.client.storage
+      .from(SupabaseDB.COMPROVANTES_BUCKET)
+      .remove([row.storage_path]);
+    if (storageError.error) {
+      console.warn('[Comprovantes] metadado removido, mas o arquivo não foi apagado:', storageError.error);
+    }
   }
 
   // === BENFEITORES / BENFEITORIAS (Planilha da Providência) ===
@@ -1862,7 +1977,7 @@ export class SupabaseDB {
       if (data && !error) {
         return {
           wopsh_api_url: data.wopsh_api_url || 'https://wopsh.pages.dev/api/membros',
-          wopsh_api_key: data.wopsh_api_key || ''
+          wopsh_api_key: data.wopsh_api_key || 'wopsh-secret-key-123'
         };
       }
     } catch (e) {
@@ -1871,7 +1986,7 @@ export class SupabaseDB {
     
     return {
       wopsh_api_url: 'https://wopsh.pages.dev/api/membros',
-      wopsh_api_key: ''
+      wopsh_api_key: 'wopsh-secret-key-123'
     };
   }
 

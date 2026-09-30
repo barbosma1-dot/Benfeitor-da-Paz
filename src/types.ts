@@ -136,16 +136,16 @@ export interface LancamentoCB {
 
 export interface ComprovanteCB {
   id: string;
-  missao_id: string;
   lancamento_id: string;
+  missao_id: string;
   nome_original: string;
   mime_type: string;
   tamanho_bytes: number;
   sha256: string;
-  storage_path: string;
-  anexado_por?: string;
+  anexado_por: string;
   created_at: string;
-  updated_at?: string;
+  /** Caminho interno; não deve ser exibido no cliente. */
+  storage_path?: string;
 }
 
 // Seções do Resumo que têm "VALOR PREVISTO" na planilha original (digitado

@@ -142,6 +142,52 @@ CREATE TABLE public.membros_obra (
     UNIQUE(missao_id, ref_externo_id)
 );
 
+-- Lançamentos da planilha da Providência (CB = contribuição/partilha).
+-- IF NOT EXISTS mantém este schema seguro para instalações que já receberam
+-- esta tabela por uma migration anterior.
+CREATE TABLE IF NOT EXISTS public.lancamentos_cb (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    membro_id UUID REFERENCES public.membros_obra(id) ON DELETE SET NULL,
+    membro_nome_bruto TEXT,
+    data_recebimento DATE,
+    disponivel TEXT,
+    valor_10 NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    valor_5 NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    observacao TEXT,
+    mensagem_enviada BOOLEAN NOT NULL DEFAULT false,
+    data_ultimo_envio TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lancamentos_cb_missao
+    ON public.lancamentos_cb(missao_id);
+CREATE INDEX IF NOT EXISTS idx_lancamentos_cb_membro
+    ON public.lancamentos_cb(membro_id);
+CREATE INDEX IF NOT EXISTS idx_lancamentos_cb_data
+    ON public.lancamentos_cb(data_recebimento);
+
+-- Metadados dos comprovantes; o conteúdo fica no bucket privado abaixo.
+CREATE TABLE IF NOT EXISTS public.comprovantes_cb (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    missao_id UUID NOT NULL REFERENCES public.missoes(id) ON DELETE CASCADE,
+    lancamento_id UUID NOT NULL REFERENCES public.lancamentos_cb(id) ON DELETE CASCADE,
+    nome_original TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    tamanho_bytes BIGINT NOT NULL CHECK (tamanho_bytes > 0 AND tamanho_bytes <= 10485760),
+    sha256 TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    storage_path TEXT NOT NULL UNIQUE,
+    anexado_por TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_comprovantes_cb_missao
+    ON public.comprovantes_cb(missao_id);
+CREATE INDEX IF NOT EXISTS idx_comprovantes_cb_lancamento
+    ON public.comprovantes_cb(lancamento_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_comprovantes_cb_arquivo_lancamento
+    ON public.comprovantes_cb(lancamento_id, sha256);
+
 -- Notificações Pendentes
 CREATE TYPE status_notificacao AS ENUM ('pendente', 'enviada', 'ignorada');
 
@@ -275,6 +321,11 @@ ALTER TABLE public.interacoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.oracoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mensagens_padrao ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.membros_obra ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lancamentos_cb ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.comprovantes_cb ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Acesso por missão ou super_admin aos lançamentos CB" ON public.lancamentos_cb;
+DROP POLICY IF EXISTS "Acesso por missão ou super_admin aos comprovantes CB" ON public.comprovantes_cb;
 ALTER TABLE public.notificacoes_pendentes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.envios_mensais ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campanhas_promocao ENABLE ROW LEVEL SECURITY;
@@ -421,6 +472,36 @@ CREATE POLICY "Acesso por missão ou super_admin" ON public.membros_obra FOR ALL
     )
 );
 
+CREATE POLICY "Acesso por missão ou super_admin aos lançamentos CB"
+ON public.lancamentos_cb FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin
+      WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR EXISTS (SELECT 1 FROM public.usuario_missoes um
+      WHERE um.usuario_email = auth.jwt() ->> 'email'
+        AND um.missao_id = lancamentos_cb.missao_id)
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin
+      WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR EXISTS (SELECT 1 FROM public.usuario_missoes um
+      WHERE um.usuario_email = auth.jwt() ->> 'email'
+        AND um.missao_id = lancamentos_cb.missao_id)
+);
+
+CREATE POLICY "Acesso por missão ou super_admin aos comprovantes CB"
+ON public.comprovantes_cb FOR ALL TO authenticated USING (
+    EXISTS (SELECT 1 FROM public.usuarios_admin
+      WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR EXISTS (SELECT 1 FROM public.usuario_missoes um
+      WHERE um.usuario_email = auth.jwt() ->> 'email'
+        AND um.missao_id = comprovantes_cb.missao_id)
+) WITH CHECK (
+    EXISTS (SELECT 1 FROM public.usuarios_admin
+      WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
+    OR EXISTS (SELECT 1 FROM public.usuario_missoes um
+      WHERE um.usuario_email = auth.jwt() ->> 'email'
+        AND um.missao_id = comprovantes_cb.missao_id)
+);
+
 CREATE POLICY "Acesso por missão ou super_admin" ON public.notificacoes_pendentes FOR ALL TO authenticated USING (
     EXISTS (SELECT 1 FROM public.usuarios_admin WHERE email = auth.jwt() ->> 'email' AND nivel_acesso = 'super_admin')
     OR
@@ -523,6 +604,20 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('audios-ligacoes', 'audios-ligacoes', true)
 ON CONFLICT (id) DO NOTHING;
 
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'comprovantes-cb', 'comprovantes-cb', false, 10485760,
+  ARRAY[
+    'application/pdf', 'image/jpeg', 'image/png', 'image/webp',
+    'image/heic', 'image/heif', 'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ]
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = false,
+  file_size_limit = 10485760,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
 DROP POLICY IF EXISTS "Leitura pública de fotos" ON storage.objects;
 DROP POLICY IF EXISTS "Escrita de fotos para autenticados" ON storage.objects;
 DROP POLICY IF EXISTS "Deleção de fotos para autenticados" ON storage.objects;
@@ -539,3 +634,16 @@ CREATE POLICY "Deleção de fotos para autenticados" ON storage.objects FOR DELE
 CREATE POLICY "Leitura pública de áudios" ON storage.objects FOR SELECT TO public USING (bucket_id = 'audios-ligacoes');
 CREATE POLICY "Escrita de áudios para autenticados" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'audios-ligacoes');
 CREATE POLICY "Deleção de áudios para autenticados" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'audios-ligacoes');
+
+DROP POLICY IF EXISTS "Leitura de comprovantes CB para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Escrita de comprovantes CB para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Alteração de comprovantes CB para autenticados" ON storage.objects;
+DROP POLICY IF EXISTS "Deleção de comprovantes CB para autenticados" ON storage.objects;
+CREATE POLICY "Leitura de comprovantes CB para autenticados"
+  ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'comprovantes-cb');
+CREATE POLICY "Escrita de comprovantes CB para autenticados"
+  ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'comprovantes-cb');
+CREATE POLICY "Alteração de comprovantes CB para autenticados"
+  ON storage.objects FOR UPDATE TO authenticated USING (bucket_id = 'comprovantes-cb');
+CREATE POLICY "Deleção de comprovantes CB para autenticados"
+  ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'comprovantes-cb');

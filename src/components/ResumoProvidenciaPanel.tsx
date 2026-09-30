@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, AlertCircle, ChevronDown, Target, RefreshCw, Church, Hammer, HeartHandshake, Wallet } from 'lucide-react';
-import FidelidadeGrupoPanel from './FidelidadeGrupoPanel';
 import {
   computeResumoSections,
-  calcularDataReferencia,
-  CriterioMes,
   ResumoSection,
   ExportMembro,
   ExportLancamento,
@@ -31,31 +28,17 @@ const DESTAQUES: { titulo: string; label: string; icon: any; cor: string; barra:
   { titulo: 'BENFEITOR DA PAZ', label: 'Benfeitor da Paz', icon: HeartHandshake, cor: 'bg-emerald-50 text-emerald-700', barra: 'bg-emerald-500' }
 ];
 
-// Converte uma linha de membro (ou de membros_ano, já combinada com o membro) para o formato do motor do Resumo.
-const paraExportMembro = (m: any): ExportMembro => ({
-  ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv, data_entrada: m.data_entrada,
-  tipo_membro: m.tipo_membro, grupo_nome: m.grupo_nome || undefined,
-  is_formador_comunitario: !!m.is_formador_comunitario, is_formador_assistente: !!m.is_formador_assistente,
-  is_formador_pessoal: !!m.is_formador_pessoal, is_pastor_grupo: !!m.is_pastor_grupo,
-  is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
-  is_vocacionado: !!m.is_vocacionado, data_saida: m.data_saida,
-  situacao: m.situacao || 'ativo', grupo_difusao: !!m.grupo_difusao
-});
-
 export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Props) {
   const anoAtual = new Date().getFullYear();
   const [ano, setAno] = useState<number>(anoAtual);
   const [mes, setMes] = useState<number>(new Date().getMonth() + 1);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
-  const [membrosAtuais, setMembrosAtuais] = useState<ExportMembro[]>([]);
-  const [membrosRaw, setMembrosRaw] = useState<any[]>([]);
-  const [membrosAno, setMembrosAno] = useState<any[] | null>(null);
+  const [membros, setMembros] = useState<ExportMembro[]>([]);
   const [lancamentos, setLancamentos] = useState<ExportLancamento[]>([]);
   const [benfeitores, setBenfeitores] = useState<ExportBenfeitor[] | undefined>();
   const [benfeitorias, setBenfeitorias] = useState<ExportBenfeitoria[] | undefined>();
   const [metas, setMetas] = useState<Record<string, number>>({});
-  const [criterio, setCriterio] = useState<CriterioMes>('data');
   const [abertas, setAbertas] = useState<Record<string, boolean>>({});
 
   const apiFetch = useCallback(
@@ -80,8 +63,17 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
 
       const membroPorId = new Map<string, any>(membrosRaw.map((m: any) => [m.id, m]));
 
-      setMembrosRaw(membrosRaw);
-      setMembrosAtuais(membrosRaw.map(paraExportMembro));
+      setMembros(
+        membrosRaw.map((m: any) => ({
+          ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv, data_entrada: m.data_entrada,
+          tipo_membro: m.tipo_membro,
+          is_formador_comunitario: !!m.is_formador_comunitario, is_formador_assistente: !!m.is_formador_assistente,
+          is_formador_pessoal: !!m.is_formador_pessoal, is_pastor_grupo: !!m.is_pastor_grupo,
+          is_nucleo_grupo: !!m.is_nucleo_grupo, is_acompanhador_vocacional: !!m.is_acompanhador_vocacional,
+          is_vocacionado: !!m.is_vocacionado, data_saida: m.data_saida,
+          situacao: m.situacao || 'ativo', grupo_difusao: !!m.grupo_difusao
+        }))
+      );
 
       setLancamentos(
         lancRaw.map((l: any) => {
@@ -89,7 +81,6 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           return {
             membro_ref_externo_id: membro?.ref_externo_id,
             data_recebimento: l.data_recebimento,
-            data_referencia: calcularDataReferencia(l.data_recebimento, l.competencia, l.observacao),
             valor_10: Number(l.valor_10 || 0),
             valor_5: Number(l.valor_5 || 0),
             mensagem_enviada: false
@@ -104,7 +95,6 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
         setBenfeitorias(
           bfRaw.map((d: any) => ({
             benfeitor_id: d.benfeitor_id, data: d.data,
-            data_referencia: d.competencia ? String(d.competencia).slice(0, 10) : d.data,
             valor: d.valor !== undefined && d.valor !== null ? Number(d.valor) : undefined,
             confirmado_10: !!d.confirmado_10
           }))
@@ -138,47 +128,16 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
     return () => { cancelado = true; };
   }, [apiFetch, ano]);
 
-  // Cadastro do ANO escolhido (tipo, entrada/saída e grupo daquele ano). Se o ano não tiver
-  // cadastro próprio, o Resumo usa o cadastro atual dos membros.
-  useEffect(() => {
-    let cancelado = false;
-    setMembrosAno(null);
-    (async () => {
-      try {
-        const res = await apiFetch(`/api/membros-ano?ano=${ano}`);
-        if (!res.ok) return;
-        const raw = await res.json();
-        if (!cancelado) setMembrosAno(Array.isArray(raw) ? raw : []);
-      } catch { /* sem cadastro por ano: usa o cadastro atual */ }
-    })();
-    return () => { cancelado = true; };
-  }, [apiFetch, ano]);
-
-  const membros = useMemo<ExportMembro[]>(() => {
-    if (!membrosAno || membrosAno.length === 0) return membrosAtuais;
-    const porId = new Map<string, any>(membrosRaw.map((m: any) => [m.id, m]));
-    const out: ExportMembro[] = [];
-    for (const r of membrosAno) {
-      const base = porId.get(r.membro_id);
-      if (!base) continue;
-      out.push(paraExportMembro({ ...base, ...r, ref_externo_id: base.ref_externo_id, nome: base.nome, cv: r.cv ?? base.cv }));
-    }
-    return out;
-  }, [membrosAno, membrosAtuais, membrosRaw]);
-
   const anosDisponiveis = useMemo(() => {
     const s = new Set<number>([anoAtual]);
-    for (const l of lancamentos) {
-      const a = Number((l.data_recebimento || '').slice(0, 4)); if (a) s.add(a);
-      const r = Number((l.data_referencia || '').slice(0, 4)); if (r) s.add(r);
-    }
+    for (const l of lancamentos) { const a = Number((l.data_recebimento || '').slice(0, 4)); if (a) s.add(a); }
     for (const b of benfeitorias || []) { const a = Number((b.data || '').slice(0, 4)); if (a) s.add(a); }
     return Array.from(s).sort((a, b) => b - a);
   }, [lancamentos, benfeitorias, anoAtual]);
 
   const resumo = useMemo(
-    () => computeResumoSections(membros, lancamentos, ano, metas, benfeitores, benfeitorias, criterio),
-    [membros, lancamentos, ano, metas, benfeitores, benfeitorias, criterio]
+    () => computeResumoSections(membros, lancamentos, ano, metas, benfeitores, benfeitorias),
+    [membros, lancamentos, ano, metas, benfeitores, benfeitorias]
   );
 
   const temMetas = Object.values(metas).some(v => Number(v) > 0);
@@ -228,25 +187,6 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           >
             <RefreshCw className="w-3.5 h-3.5" /> Atualizar
           </button>
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-wider text-gray-400">Valores em R$ por</label>
-          <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-1 rounded-xl">
-            {([['data', 'Data de recebimento'], ['referencia', 'Mês de referência']] as [CriterioMes, string][]).map(([k, nome]) => (
-              <button
-                key={k}
-                onClick={() => setCriterio(k)}
-                className={`text-xs font-semibold px-2 py-2 rounded-lg transition-colors cursor-pointer ${
-                  criterio === k ? 'bg-neutral-900 text-white' : 'text-gray-500 hover:bg-gray-100'
-                }`}
-              >
-                {nome}
-              </button>
-            ))}
-          </div>
-          <p className="text-[11px] leading-snug text-gray-400">
-            Partilhas e % de fidelidade sempre usam o mês de referência.
-          </p>
         </div>
         <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
           {MESES_CURTO.map((nome, i) => {
@@ -322,15 +262,6 @@ export default function ResumoProvidenciaPanel({ token, selectedMissaoId }: Prop
           </p>
         )}
       </div>
-
-      {/* Fidelidade por grupo (mês de referência) */}
-      <FidelidadeGrupoPanel
-        membros={membros}
-        lancamentos={lancamentos}
-        ano={ano}
-        mes={mes}
-        nomeMes={MESES_LONGO[mes - 1]}
-      />
 
       {/* Todas as seções */}
       <div className="space-y-3">

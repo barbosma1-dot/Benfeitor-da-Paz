@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import ComprovantesPanel from './ComprovantesPanel.js';
 import ComprovantesLote from './ComprovantesLote.js';
-import AvisosImportacao from './AvisosImportacao.js';
 import {
   parseProvidenciaWorkbook, exportProvidenciaWorkbook, downloadBlob,
   ImportWarning, ImportBackendReport
@@ -92,8 +91,6 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
   const [erro, setErro] = useState<string | null>(null);
   const [arrastando, setArrastando] = useState(false);
   const [exportando, setExportando] = useState(false);
-  // Ano a que este cadastro de membros pertence ('auto' = ano mais comum das datas dos lançamentos).
-  const [anoCadastro, setAnoCadastro] = useState<string>('auto');
 
   const processarArquivo = useCallback(async (file: File) => {
     setErro(null);
@@ -115,18 +112,6 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         return;
       }
 
-      // Ano do cadastro: escolhido na tela ou, no automático, o ano mais comum das datas de recebimento.
-      let anoParaEnviar: number | undefined = anoCadastro === 'auto' ? undefined : Number(anoCadastro);
-      if (anoParaEnviar === undefined) {
-        const cont = new Map<number, number>();
-        for (const l of payload.lancamentos as any[]) {
-          const a = Number(String(l.data_recebimento || '').slice(0, 4));
-          if (a >= 2000 && a <= 2100) cont.set(a, (cont.get(a) || 0) + 1);
-        }
-        let melhor = 0;
-        cont.forEach((n, a) => { if (n > melhor) { melhor = n; anoParaEnviar = a; } });
-      }
-
       setEtapa('enviando');
       setEtapaLabel(
         `Gravando ${payload.grupos.length} grupos, ${payload.membros.length} membros, ${payload.lancamentos.length} lançamentos CB, ` +
@@ -136,7 +121,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       const res = await apiFetch('/api/importar-providencia', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, ano_cadastro: anoParaEnviar })
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
@@ -152,7 +137,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
       setErro(e?.message || 'Erro inesperado ao importar o arquivo.');
       setEtapa('erro');
     }
-  }, [apiFetch, anoCadastro]);
+  }, [apiFetch]);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -213,7 +198,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         benfeitorias = undefined;
       }
 
-      const grupoPorId = new Map<string, any>(grupos.map((g: any) => [g.id, g] as [string, any]));
+      const grupoPorId = new Map<string, any>(grupos.map((g: any) => [g.id, g]));
 
       const membros = membrosRaw.map((m: any) => ({
         ref_externo_id: m.ref_externo_id, nome: m.nome, cv: m.cv,
@@ -244,10 +229,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         };
       });
 
-      // A aba "Cadastro de Grupos" leva só os grupos do ano exportado (a tabela guarda 1 conjunto por ano).
-      // O mapa grupoPorId acima continua com todos, porque o cadastro atual dos membros aponta para ele.
-      const gruposDoAno = grupos.filter((g: any) => Number(g.ano) === anoExport);
-      const blob = exportProvidenciaWorkbook({ grupos: gruposDoAno.length > 0 ? gruposDoAno : grupos, membros, lancamentos, ano: anoExport, metas, benfeitores, benfeitorias });
+      const blob = exportProvidenciaWorkbook({ grupos, membros, lancamentos, ano: anoExport, metas, benfeitores, benfeitorias });
       downloadBlob(blob, `Planilha_da_Providencia_${new Date().toISOString().slice(0, 10)}.xlsx`);
     } catch (e: any) {
       console.error('[ProvidenciaSyncView] erro na exportação:', e);
@@ -270,20 +252,6 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
         </h2>
 
         {(etapa === 'ocioso' || etapa === 'erro') && (
-          <>
-          <div className="mb-3 flex items-center gap-2 text-sm text-gray-700">
-            <span>Ano deste cadastro:</span>
-            <select
-              value={anoCadastro}
-              onChange={(e) => setAnoCadastro(e.target.value)}
-              className="border border-gray-300 rounded-md px-2 py-1 bg-white"
-            >
-              <option value="auto">Automático (pelas datas)</option>
-              <option value="2024">2024</option>
-              <option value="2025">2025</option>
-              <option value="2026">2026</option>
-            </select>
-          </div>
           <label
             onDragOver={(e) => { e.preventDefault(); setArrastando(true); }}
             onDragLeave={() => setArrastando(false)}
@@ -296,7 +264,6 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
             <span className="text-sm text-gray-600">Arraste o arquivo .xlsx aqui ou clique para selecionar</span>
             <input type="file" accept=".xlsx" className="hidden" onChange={onSelecionarArquivo} />
           </label>
-          </>
         )}
 
         {(etapa === 'lendo' || etapa === 'enviando') && (
@@ -321,16 +288,18 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
                 Importação concluída: {relatorio.grupos} grupos e {relatorio.membros} membros atualizados; {relatorio.lancamentos} lançamentos CB novos;{' '}
                 {relatorio.benfeitores ?? 0} benfeitores atualizados; {relatorio.benfeitorias ?? 0} lançamentos de benfeitores novos
                 {(relatorio.benfeitorias_confirmadas ?? 0) > 0 && ` (mais ${relatorio.benfeitorias_confirmadas} confirmados como SIM 10%)`}.
-                {relatorio.grupo_nome_ano && ` Nome do grupo guardado para ${relatorio.grupo_nome_ano.atualizados} membros em ${relatorio.grupo_nome_ano.ano}${relatorio.grupo_nome_ano.sem_cadastro_no_ano > 0 ? ` (${relatorio.grupo_nome_ano.sem_cadastro_no_ano} sem cadastro nesse ano ficaram de fora)` : ''}.`}
               </span>
             </div>
 
-            <AvisosImportacao
-              avisosLeitura={avisosLeitura}
-              agrupados={relatorio.avisos_agrupados}
-              outros={relatorio.avisos_outros}
-              avisosTexto={relatorio.avisos}
-            />
+            {(avisosLeitura.length > 0 || relatorio.avisos.length > 0) && (
+              <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 max-h-56 overflow-y-auto">
+                <div className="font-semibold mb-1 flex items-center gap-1"><AlertTriangle className="w-4 h-4" /> Avisos ({avisosLeitura.length + relatorio.avisos.length})</div>
+                <ul className="list-disc list-inside space-y-0.5">
+                  {avisosLeitura.map((a, i) => <li key={`l${i}`}>[{a.aba}, linha {a.linha}] {a.mensagem}</li>)}
+                  {relatorio.avisos.map((a, i) => <li key={`b${i}`}>{a}</li>)}
+                </ul>
+              </div>
+            )}
 
             <button onClick={reiniciar} className="text-sm text-amber-700 hover:underline">Importar outro arquivo</button>
           </div>
@@ -367,8 +336,7 @@ function SincronizacaoTab({ apiFetch }: { apiFetch: (url: string, options?: Requ
 
 const GRUPO_VAZIO = {
   nome: '', tipo: '', cev_irradiacao: '', formador_pastor_nome: '',
-  data_inicio: '', data_encerramento: '', grupo_difusao: false,
-  ano: new Date().getFullYear()
+  data_inicio: '', data_encerramento: '', grupo_difusao: false
 };
 
 function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit) => Promise<Response> }) {
@@ -382,8 +350,6 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
   const [form, setForm] = useState<typeof GRUPO_VAZIO>(GRUPO_VAZIO);
   const [salvando, setSalvando] = useState(false);
   const [excluindoId, setExcluindoId] = useState<string | null>(null);
-  // Filtro de ano: 'todos' ou o ano escolhido. Começa vazio e assume o ano mais recente após carregar.
-  const [anoFiltro, setAnoFiltro] = useState<string>('');
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -393,12 +359,6 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setGrupos(data);
-      const anosData = data.map((g: any) => Number(g.ano)).filter((a: number) => Number.isInteger(a));
-      if (anosData.length > 0) {
-        setAnoFiltro(atual => atual || String(Math.max(...anosData)));
-      } else {
-        setAnoFiltro(atual => atual || 'todos');
-      }
     } catch (e: any) {
       setErro(e?.message || 'Erro ao carregar grupos.');
     } finally {
@@ -408,42 +368,29 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
 
   useEffect(() => { carregar(); }, [carregar]);
 
-  const abrirNovo = () => {
-    setEditando(null);
-    const anoInicial = /^\d{4}$/.test(anoFiltro) ? Number(anoFiltro) : new Date().getFullYear();
-    setForm({ ...GRUPO_VAZIO, ano: anoInicial });
-    setModalAberto(true);
-  };
+  const abrirNovo = () => { setEditando(null); setForm(GRUPO_VAZIO); setModalAberto(true); };
   const abrirEdicao = (g: Grupo) => {
     setEditando(g);
     setForm({
       nome: g.nome || '', tipo: g.tipo || '', cev_irradiacao: g.cev_irradiacao || '',
       formador_pastor_nome: g.formador_pastor_nome || '', data_inicio: g.data_inicio || '',
-      data_encerramento: g.data_encerramento || '', grupo_difusao: !!g.grupo_difusao,
-      ano: Number((g as any).ano) || new Date().getFullYear()
+      data_encerramento: g.data_encerramento || '', grupo_difusao: !!g.grupo_difusao
     });
     setModalAberto(true);
   };
 
   const salvar = async () => {
     if (!form.nome.trim()) { setErro('O nome do grupo é obrigatório.'); return; }
-    const anoForm = Number(form.ano);
-    if (!Number.isInteger(anoForm) || anoForm < 2000 || anoForm > 2100) { setErro('Informe um ano válido (ex.: 2026).'); return; }
     setSalvando(true);
     setErro(null);
     try {
-      // O ano só é definido ao criar; editar um grupo existente não muda o ano dele.
-      const { ano: _ano, ...formSemAno } = form;
       const res = editando
         ? await apiFetch(`/api/grupos/${editando.id}`, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(formSemAno)
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form)
           })
         : await apiFetch('/api/grupos', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...formSemAno, ano: anoForm })
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form)
           });
-      if (!editando && (res.status === 409 || res.status === 500)) {
-        throw new Error(`Não foi possível salvar. Talvez já exista um grupo com este nome em ${anoForm}.`);
-      }
       if (!res.ok) throw new Error(`Falha ao salvar (HTTP ${res.status})`);
       setModalAberto(false);
       await carregar();
@@ -455,27 +402,11 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
   };
 
   const excluir = async (g: Grupo) => {
-    // Quantos membros do cadastro atual apontam para este grupo (perderiam o grupo ao excluir).
-    let qtdMembros: number | null = null;
-    try {
-      const rm = await apiFetch('/api/membros');
-      if (rm.ok) {
-        const lista = await rm.json();
-        qtdMembros = lista.filter((m: any) => m.grupo_id === g.id).length;
-      }
-    } catch { /* segue sem a contagem */ }
-    const anoG = (g as any).ano ? ` (${(g as any).ano})` : '';
-    const aviso = qtdMembros === null
-      ? 'Membros vinculados a ele ficarão sem grupo.'
-      : qtdMembros > 0
-        ? `${qtdMembros} membro(s) do cadastro atual ficarão SEM grupo.`
-        : 'Nenhum membro do cadastro atual aponta para ele.';
-    if (!confirm(`Excluir o grupo "${g.nome}"${anoG}? ${aviso}`)) return;
+    if (!confirm(`Excluir o grupo "${g.nome}"? Membros vinculados a ele ficarão sem grupo.`)) return;
     setExcluindoId(g.id);
     setErro(null);
     try {
       const res = await apiFetch(`/api/grupos/${g.id}`, { method: 'DELETE' });
-      if (res.status === 500) throw new Error('Não foi possível excluir: este grupo tem vínculos no histórico de membros. Nada foi apagado.');
       if (!res.ok) throw new Error(`Falha ao excluir (HTTP ${res.status})`);
       await carregar();
     } catch (e: any) {
@@ -485,26 +416,15 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
     }
   };
 
-  const anosDisponiveis = useMemo(() => {
-    const set = new Set<number>();
-    for (const g of grupos) { const a = Number((g as any).ano); if (Number.isInteger(a)) set.add(a); }
-    return Array.from(set).sort((a, b) => b - a);
-  }, [grupos]);
-
-  const gruposDoAno = useMemo(() => {
-    if (!/^\d{4}$/.test(anoFiltro)) return grupos;
-    return grupos.filter(g => Number((g as any).ano) === Number(anoFiltro));
-  }, [grupos, anoFiltro]);
-
   const gruposFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    if (!termo) return gruposDoAno;
-    return gruposDoAno.filter(g =>
+    if (!termo) return grupos;
+    return grupos.filter(g =>
       g.nome?.toLowerCase().includes(termo) ||
       g.tipo?.toLowerCase().includes(termo) ||
       g.formador_pastor_nome?.toLowerCase().includes(termo)
     );
-  }, [gruposDoAno, busca]);
+  }, [grupos, busca]);
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
@@ -518,15 +438,6 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
           />
         </div>
         <div className="flex gap-2">
-          <select
-            value={anoFiltro}
-            onChange={e => setAnoFiltro(e.target.value)}
-            className="text-sm border border-gray-300 rounded-lg px-2 py-2 bg-white"
-            title="Ano dos grupos"
-          >
-            {anosDisponiveis.map(a => <option key={a} value={String(a)}>{a}</option>)}
-            <option value="todos">Todos os anos</option>
-          </select>
           <button onClick={carregar} className="p-2 text-gray-500 hover:text-gray-700 border border-gray-300 rounded-lg" title="Atualizar">
             <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin' : ''}`} />
           </button>
@@ -547,7 +458,6 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
           <thead>
             <tr className="text-left text-xs text-gray-500 border-b border-gray-200">
               <th className="px-2 py-2 font-medium">Nome</th>
-              <th className="px-2 py-2 font-medium">Ano</th>
               <th className="px-2 py-2 font-medium">Tipo</th>
               <th className="px-2 py-2 font-medium">Formador/Pastor</th>
               <th className="px-2 py-2 font-medium">G. Difusão</th>
@@ -556,15 +466,14 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
           </thead>
           <tbody>
             {carregando && grupos.length === 0 && (
-              <tr><td colSpan={6} className="px-2 py-8 text-center text-gray-400"><Loader2 className="w-5 h-5 animate-spin inline" /></td></tr>
+              <tr><td colSpan={5} className="px-2 py-8 text-center text-gray-400"><Loader2 className="w-5 h-5 animate-spin inline" /></td></tr>
             )}
             {!carregando && gruposFiltrados.length === 0 && (
-              <tr><td colSpan={6} className="px-2 py-8 text-center text-gray-400">Nenhum grupo encontrado.</td></tr>
+              <tr><td colSpan={5} className="px-2 py-8 text-center text-gray-400">Nenhum grupo encontrado.</td></tr>
             )}
             {gruposFiltrados.map(g => (
               <tr key={g.id} className="border-b border-gray-100 hover:bg-gray-50">
                 <td className="px-2 py-2 font-medium text-gray-800">{g.nome}</td>
-                <td className="px-2 py-2 text-gray-600">{(g as any).ano || '—'}</td>
                 <td className="px-2 py-2 text-gray-600">{g.tipo || '—'}</td>
                 <td className="px-2 py-2 text-gray-600">{g.formador_pastor_nome || '—'}</td>
                 <td className="px-2 py-2 text-gray-600">{g.grupo_difusao ? 'Sim' : 'Não'}</td>
@@ -581,7 +490,7 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-gray-400">{gruposFiltrados.length} de {gruposDoAno.length} grupo(s){/^\d{4}$/.test(anoFiltro) ? ` em ${anoFiltro}` : ''} · {grupos.length} no total</p>
+      <p className="text-xs text-gray-400">{gruposFiltrados.length} de {grupos.length} grupo(s)</p>
 
       {modalAberto && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
@@ -594,15 +503,6 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
             <div className="space-y-3">
               <Campo label="Nome *">
                 <input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} className="input" />
-              </Campo>
-              <Campo label={editando ? 'Ano (não muda ao editar)' : 'Ano do grupo *'}>
-                <input
-                  type="number" min={2000} max={2100}
-                  value={form.ano}
-                  disabled={!!editando}
-                  onChange={e => setForm({ ...form, ano: Number(e.target.value) })}
-                  className="input disabled:bg-gray-100"
-                />
               </Campo>
               <Campo label="Tipo (ex.: Célula, G.O)">
                 <input value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })} className="input" />
