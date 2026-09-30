@@ -428,7 +428,7 @@ export async function onRequest(context: { request: Request; env: Env; params: {
         const body: any = await context.request.json();
         const created = await db.createMissao(body.regional_id, body.nome, body.cidade, body.estado);
         // Criar configuração em branco padrão para a missão
-        await db.setSettings(created.id, 'https://wopsh.pages.dev/api/membros', 'wopsh-secret-key-123');
+        await db.setSettings(created.id, 'https://wopsh.pages.dev/api/membros', '');
         return new Response(JSON.stringify(created), { status: 201, headers });
       }
       if (id && method === 'PUT') {
@@ -1106,6 +1106,12 @@ export async function onRequest(context: { request: Request; env: Env; params: {
             { nome: 'Catarina de Sena Rocha', ref_externo_id: 'wop-05', telefone: '(85) 99911-2233', email: 'catarina.sena@wopsh.pages.dev' }
           ];
         } else {
+          if (!settings.wopsh_api_key || !settings.wopsh_api_key.trim()) {
+            return new Response(
+              JSON.stringify({ error: 'Chave do wopsh não cadastrada. Cadastre em Membros → Configurações → Conexão wopsh.' }),
+              { status: 400, headers }
+            );
+          }
           try {
             const response = await fetch(settings.wopsh_api_url, {
               headers: {
@@ -1139,12 +1145,23 @@ export async function onRequest(context: { request: Request; env: Env; params: {
     if (entity === 'settings') {
       if (method === 'GET') {
         const settings = await db.getSettings(targetMissaoId);
-        return new Response(JSON.stringify(settings), { headers });
+        // A chave nunca volta para o navegador: só informamos se já existe uma cadastrada.
+        return new Response(
+          JSON.stringify({
+            wopsh_api_url: settings.wopsh_api_url,
+            wopsh_api_key: '',
+            wopsh_api_key_definida: !!(settings.wopsh_api_key && settings.wopsh_api_key.trim())
+          }),
+          { headers }
+        );
       }
 
       if (method === 'POST') {
         const body: any = await context.request.json();
-        await db.setSettings(targetMissaoId, body.wopsh_api_url, body.wopsh_api_key);
+        const atual = await db.getSettings(targetMissaoId);
+        const novaChave = typeof body.wopsh_api_key === 'string' ? body.wopsh_api_key.trim() : '';
+        // Campo vazio = manter a chave já cadastrada.
+        await db.setSettings(targetMissaoId, body.wopsh_api_url, novaChave || atual.wopsh_api_key);
         return new Response(JSON.stringify({ success: true }), { headers });
       }
     }
