@@ -18,6 +18,7 @@ const BenfeitoresView = React.lazy(() => import('./components/BenfeitoresView.js
 const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.js'));
 const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
 const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
+const WopDiffPanel = React.lazy(() => import('./components/WopDiffPanel.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
 const LancamentosView = React.lazy(() => import('./components/LancamentosView.js'));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
@@ -1167,15 +1168,18 @@ export default function App() {
                 )}
 
                 {activeTab === 'membros' && (
-                  <MembrosView 
-                    membros={membros}
-                    mensagens={mensagens}
-                    envios={envios}
-                    oracoes={oracoes}
-                    onSyncMembros={handleSyncMembros}
-                    onAddEnvio={handleAddEnvio}
-                    loading={syncingMembros}
-                  />
+                  <>
+                    <MembrosView 
+                      membros={membros}
+                      mensagens={mensagens}
+                      envios={envios}
+                      oracoes={oracoes}
+                      onSyncMembros={handleSyncMembros}
+                      onAddEnvio={handleAddEnvio}
+                      loading={syncingMembros}
+                    />
+                    <WopDiffPanel />
+                  </>
                 )}
 
                 {activeTab === 'providencia' && (
