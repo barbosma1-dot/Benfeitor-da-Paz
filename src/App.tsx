@@ -19,6 +19,7 @@ const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.
 const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
 const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
 const WopDiffPanel = React.lazy(() => import('./components/WopDiffPanel.js'));
+const PoSyncPanel = React.lazy(() => import('./components/PoSyncPanel.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
 const LancamentosView = React.lazy(() => import('./components/LancamentosView.js'));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
@@ -1190,12 +1191,15 @@ export default function App() {
                 )}
 
                 {activeTab === 'admin' && (
-                  <AdminView 
-                    token={sessionToken} 
-                    selectedMissaoId={selectedMissaoId} 
-                    onRefreshAll={handleFullSync} 
-                    userRole={userRole}
-                  />
+                  <>
+                    <AdminView 
+                      token={sessionToken} 
+                      selectedMissaoId={selectedMissaoId} 
+                      onRefreshAll={handleFullSync} 
+                      userRole={userRole}
+                    />
+                    {userRole === 'super_admin' && <PoSyncPanel token={sessionToken || ''} />}
+                  </>
                 )}
                 </React.Suspense>
               </motion.div>
