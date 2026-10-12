@@ -1,4 +1,4 @@
-const CACHE_NAME = 'benfeitor-da-paz-cache-v7';
+const CACHE_NAME = 'benfeitor-da-paz-cache-v8';
 
 // Só pré-cacheia recursos ESTÁTICOS que não têm hash no nome e raramente mudam.
 // index.html NUNCA entra aqui: ele referencia os nomes com hash dos arquivos em
