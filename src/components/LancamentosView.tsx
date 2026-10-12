@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { useCallback, useMemo, useState } from 'react';
+import { Modal, ModalActions } from '../kit';
 import { HandCoins, HeartHandshake, Plus, Search, Trash2, X, Save, Loader2, AlertTriangle } from 'lucide-react';
 import { Benfeitor, Benfeitoria, TipoBenfeitoria } from '../types.js';
 import { LancamentosTab } from './ProvidenciaSyncView.js';
@@ -238,13 +239,13 @@ function BenfeitoriasLista({
       )}
 
       {modalAberto && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
-          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-800">Nova Benfeitoria</h3>
-              <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
-            </div>
-
+        <Modal
+          open
+          onClose={() => setModalAberto(false)}
+          title="Nova Benfeitoria"
+          footer={<ModalActions onCancel={() => setModalAberto(false)} onConfirm={salvar} confirmLabel="Salvar" loading={salvando} />}
+        >
+          <div className="space-y-4">
             {erro && (
               <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
                 <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /> <span>{erro}</span>
@@ -280,15 +281,8 @@ function BenfeitoriasLista({
                 Confirmado (SIM 10%)
               </label>
             </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
-              <button onClick={salvar} disabled={salvando} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
-                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
-              </button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
       <style>{`.bp-input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .bp-input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
     </div>

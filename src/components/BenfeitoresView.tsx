@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Modal, ModalActions } from '../kit';
 import { 
   Users, Search, Filter, Plus, Calendar, MapPin, 
   Phone, Mail, Check, Trash2, Edit2, MessageSquare, 
@@ -954,20 +955,15 @@ export default function BenfeitoresView({
       {/* MODAL DE CADASTRO / EDIÇÃO DE BENFEITOR */}
       {/* ========================================== */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 font-sans animate-fade-in">
-          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden animate-scale-up flex flex-col max-h-[calc(100dvh-2rem)]">
-            <div className="p-4 bg-gray-50 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
-              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-yellow-500" />
-                {editingBenfeitor ? 'Editar Cadastro de Benfeitor' : 'Cadastrar Novo Benfeitor'}
-              </h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <Modal
+          open
+          onClose={() => setIsModalOpen(false)}
+          title={editingBenfeitor ? 'Editar Cadastro de Benfeitor' : 'Cadastrar Novo Benfeitor'}
+          size="lg"
+          footer={<ModalActions onCancel={() => setIsModalOpen(false)} formId="bp-benfeitor-form" confirmLabel="Salvar Cadastro" />}
+        >
+            <form id="bp-benfeitor-form" onSubmit={handleFormSubmit} className="space-y-4">
 
-            <form onSubmit={handleFormSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
-              
               {/* Nome e Foto */}
               <div className="flex flex-col sm:flex-row items-center gap-4">
                 <div className="relative">
@@ -1092,27 +1088,8 @@ export default function BenfeitoresView({
                   />
                 </div>
               </div>
-
-              {/* Botões do Formulário */}
-              <div className="flex justify-end gap-2 pt-3 pb-1 border-t border-gray-100 flex-shrink-0 sticky bottom-0 bg-white -mb-1">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs py-2 px-4 rounded-xl cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="bg-yellow-500 hover:bg-yellow-600 text-white font-semibold text-xs py-2 px-4 rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                >
-                  <Save className="w-4 h-4" /> Salvar Cadastro
-                </button>
-              </div>
-
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

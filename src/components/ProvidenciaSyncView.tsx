@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Modal, ModalActions } from '../kit';
 import {
   UploadCloud, FileSpreadsheet, CheckCircle2, AlertTriangle, Download, Loader2,
   Users, RefreshCw, Plus, Edit2, Trash2, X, Save, Search, Target, Paperclip
@@ -493,13 +494,12 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
       <p className="text-xs text-gray-400">{gruposFiltrados.length} de {grupos.length} grupo(s)</p>
 
       {modalAberto && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
-          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Grupo' : 'Novo Grupo'}</h3>
-              <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
-            </div>
-
+        <Modal
+          open
+          onClose={() => setModalAberto(false)}
+          title={editando ? 'Editar Grupo' : 'Novo Grupo'}
+          footer={<ModalActions onCancel={() => setModalAberto(false)} onConfirm={salvar} confirmLabel="Salvar" loading={salvando} />}
+        >
             <div className="space-y-3">
               <Campo label="Nome *">
                 <input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} className="input" />
@@ -526,15 +526,7 @@ function GruposTab({ apiFetch }: { apiFetch: (url: string, options?: RequestInit
                 Grupo de Difusão
               </label>
             </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
-              <button onClick={salvar} disabled={salvando} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
-                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
-              </button>
-            </div>
-          </div>
-        </div>
+        </Modal>
       )}
       <style>{`.input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
     </div>
@@ -856,13 +848,13 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
       </div>
 
       {modalAberto && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setModalAberto(false)}>
-          <div className="bg-white rounded-xl w-full max-w-md p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-gray-800">{editando ? 'Editar Lançamento' : 'Novo Lançamento'}</h3>
-              <button onClick={() => setModalAberto(false)}><X className="w-4 h-4 text-gray-400" /></button>
-            </div>
-
+        <Modal
+          open
+          onClose={() => setModalAberto(false)}
+          title={editando ? 'Editar Lançamento' : 'Novo Lançamento'}
+          footer={<ModalActions onCancel={() => setModalAberto(false)} onConfirm={salvar} confirmLabel="Salvar" loading={salvando} />}
+        >
+          <div className="space-y-4">
             <div className="space-y-3">
               <Campo label="Membro cadastrado">
                 <MembroBusca
@@ -904,15 +896,8 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
             ) : (
               <p className="text-xs text-gray-400 border-t border-gray-100 pt-3">Salve o lançamento para anexar comprovantes.</p>
             )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setModalAberto(false)} className="text-sm px-3 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
-              <button onClick={salvar} disabled={salvando} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
-                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar
-              </button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
       <style>{`.input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>
     </div>
