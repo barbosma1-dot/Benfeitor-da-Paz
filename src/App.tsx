@@ -1,8 +1,9 @@
-import { ThemeToggle, GoogleLogin } from './kit';
+import { ThemeToggle, GoogleLogin, Modal, ModalActions, LogoMenuButton } from './kit';
+import { BENFEITOR_LOGO_ROUND } from './brand';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
-  Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
+  Database, Sparkles, Phone, ShieldAlert, Sparkle, X, Check, HeartHandshake,
   Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, ChevronDown, Building2, ListChecks
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -981,16 +982,13 @@ export default function App() {
           
           <div className="flex items-center gap-3">
             {/* Botão Hambúrguer Mobile */}
-            <button 
-              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="p-1.5 bg-gray-50 border border-gray-100 rounded-lg lg:hidden text-gray-600 hover:bg-gray-100"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+            <div className="lg:hidden">
+              <LogoMenuButton src={BENFEITOR_LOGO_ROUND} alt="Benfeitor da Paz" expanded={isMobileMenuOpen} onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} />
+            </div>
 
             {/* Logo + Nome, linha única e fina */}
             <div className="flex items-center gap-2">
-              <Logo className="w-5 h-5 flex-shrink-0" variant="onLight" />
+              <Logo className="w-5 h-5 flex-shrink-0 hidden lg:block" variant="onLight" />
               <span className="text-sm font-semibold text-gray-800 tracking-tight font-sans">Benfeitor da Paz</span>
             </div>
           </div>
@@ -1342,44 +1340,16 @@ export default function App() {
       </AnimatePresence>
 
       {/* Modal de Instruções de Instalação PWA */}
-      <AnimatePresence>
-        {showPwaInfo && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowPwaInfo(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            ></motion.div>
-            
-            {/* Card */}
-            <motion.div
-              initial={{ scale: 0.95, y: 15, opacity: 0 }}
-              animate={{ scale: 1, y: 0, opacity: 1 }}
-              exit={{ scale: 0.95, y: 15, opacity: 0 }}
-              className="relative bg-white rounded-2xl shadow-xl border border-gray-100 max-w-md w-full overflow-hidden text-left z-10"
-            >
-              {/* Header */}
-              <div className="p-6 bg-neutral-900 text-white flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Smartphone className="w-5 h-5 text-yellow-500 animate-pulse" />
-                  <div>
-                    <h3 className="text-sm font-extrabold font-sans text-white">Como Instalar o Aplicativo</h3>
-                    <p className="text-[10px] text-gray-300 font-medium">CRM de Benfeitores na Tela Inicial</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowPwaInfo(false)}
-                  className="p-1 rounded-full hover:bg-white/10 text-gray-300 hover:text-white transition-all cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Content */}
-              <div className="p-6 space-y-4 max-h-[65vh] overflow-y-auto">
+      {showPwaInfo && (
+        <Modal
+          open
+          onClose={() => setShowPwaInfo(false)}
+          title="Como Instalar o Aplicativo"
+          size="lg"
+          footer={<button type="button" className="sh-btn sh-btn-primary" onClick={() => setShowPwaInfo(false)}>Entendido</button>}
+        >
+          <div className="space-y-4">
+            <p className="text-[11px] text-gray-500 font-medium -mt-1">CRM de Benfeitores na Tela Inicial</p>
                 <p className="text-xs text-gray-500 leading-relaxed font-medium">
                   Você pode instalar este CRM diretamente no seu celular (Android ou iPhone) ou computador para utilizá-lo como um aplicativo nativo, com carregamento rápido e acesso offline.
                 </p>
@@ -1466,21 +1436,9 @@ export default function App() {
                   </p>
                 </div>
 
-              </div>
-
-              {/* Footer */}
-              <div className="p-4 bg-gray-50 border-t border-gray-100 flex justify-end">
-                <button
-                  onClick={() => setShowPwaInfo(false)}
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-lg cursor-pointer transition-all shadow-sm"
-                >
-                  Entendido
-                </button>
-              </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </Modal>
+      )}
 
     </div>
   );

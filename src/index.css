@@ -99,3 +99,18 @@
 /* Identidade do app para o kit de padronização (cores próprias de cada app) */
 :root { --sh-primary: #5D4037; --sh-on-primary: #ffffff; }
 :root[data-theme="dark"] { --sh-primary: #FBC02D; --sh-on-primary: #2A1D17; }
+
+/* Benfeitor da Paz: classes com transparência que o modo escuro do kit não reescreve */
+:root[data-theme="dark"] [class~="bg-gray-50/50"],
+:root[data-theme="dark"] [class~="bg-neutral-50/50"] { background-color: color-mix(in srgb, var(--sh-surface-2) 70%, transparent); }
+:root[data-theme="dark"] [class~="hover:bg-gray-50/50"]:hover,
+:root[data-theme="dark"] [class~="hover:bg-gray-50/60"]:hover,
+:root[data-theme="dark"] [class~="hover:bg-neutral-50/50"]:hover { background-color: var(--sh-surface-2); }
+:root[data-theme="dark"] [class~="bg-yellow-50/30"],
+:root[data-theme="dark"] [class~="bg-yellow-50/40"],
+:root[data-theme="dark"] [class~="bg-yellow-50/50"],
+:root[data-theme="dark"] [class~="bg-yellow-50/60"],
+:root[data-theme="dark"] [class~="bg-amber-50/40"] { background-color: color-mix(in srgb, #eab308 10%, var(--sh-surface)); }
+:root[data-theme="dark"] [class~="bg-blue-50/50"] { background-color: color-mix(in srgb, #2563eb 10%, var(--sh-surface)); }
+:root[data-theme="dark"] [class~="border-yellow-100/50"],
+:root[data-theme="dark"] [class~="border-yellow-200/50"] { border-color: var(--sh-border); }
