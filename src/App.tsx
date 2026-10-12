@@ -1,8 +1,9 @@
+import { ThemeToggle, GoogleLogin } from './kit';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   TrendingUp, Users, Heart, Calendar, MessageSquare, 
   Database, Sparkles, Phone, ShieldAlert, Sparkle, Menu, X, Check, HeartHandshake,
-  Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, LogIn, ChevronDown, Building2, ListChecks
+  Download, Smartphone, Info, Monitor, Shield, LogOut, Lock, ChevronDown, Building2, ListChecks
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Logo from './components/Logo.js';
@@ -811,13 +812,7 @@ export default function App() {
 
           {/* Botões de Acesso */}
           <div className="space-y-3 pt-2">
-            <button
-              onClick={handleGoogleLogin}
-              className="w-full flex items-center justify-center gap-2 py-3.5 px-4 bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition-all cursor-pointer shadow-xs active:scale-[0.99]"
-            >
-              <LogIn className="w-4 h-4 text-gray-500" />
-              Entrar com Conta Google
-            </button>
+            <GoogleLogin onClick={handleGoogleLogin} />
           </div>
         </div>
       </div>
@@ -941,6 +936,7 @@ export default function App() {
             </div>
           </div>
           
+          <div className="mb-2 flex justify-center"><ThemeToggle compact onDark /></div>
           <button
             onClick={handleLogout}
             className="w-full py-2 px-3 bg-rose-950/30 hover:bg-rose-900/40 text-rose-300 hover:text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer border border-rose-900/20 active:scale-[0.98]"
@@ -1329,6 +1325,7 @@ export default function App() {
                   <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
                   <span className="truncate max-w-[130px]" title={userEmail}>{userEmail || 'Secretaria'}</span>
                 </div>
+                <div className="mb-2 flex justify-center"><ThemeToggle compact onDark /></div>
                 <button
                   onClick={() => {
                     setIsMobileMenuOpen(false);
