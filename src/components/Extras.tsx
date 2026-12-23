@@ -64,3 +64,74 @@ export function AniversariosMembros({ token, missaoId }: { token: string; missao
     </div>
   );
 }
+
+const simples = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Campo de digitar: as opções aparecem conforme o texto; Enter ou sair do campo escolhe a primeira
+export function CampoSugestao({ valor, opcoes, onChange }: { valor: string; opcoes: string[]; onChange: (v: string) => void }) {
+  const [texto, setTexto] = useState(valor);
+  const [aberto, setAberto] = useState(false);
+  useEffect(() => { setTexto(valor); }, [valor]);
+  const t = simples(texto.trim());
+  const achadas = !t || texto === valor ? opcoes
+    : opcoes.filter(o => simples(o).includes(t))
+        .sort((a, b) => Number(simples(b).startsWith(t)) - Number(simples(a).startsWith(t)));
+  const escolher = (v: string) => { setTexto(v); onChange(v); setAberto(false); };
+  const confirmar = () => {
+    setAberto(false);
+    if (texto === valor) return;
+    escolher(t ? achadas[0] || '' : '');
+  };
+  return (
+    <div>
+      <input className="input" value={texto} placeholder="Digite para buscar" autoComplete="off"
+        onFocus={e => { setAberto(true); e.target.select(); }}
+        onChange={e => { setTexto(e.target.value); setAberto(true); }}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); confirmar(); } }}
+        onBlur={confirmar} />
+      {aberto && (
+        <div className="border border-gray-300 rounded-lg mt-1 max-h-40 overflow-y-auto">
+          {achadas.length === 0 && <p className="p-2 text-sm text-gray-500">Nenhuma opção</p>}
+          {achadas.map(o => (
+            <button type="button" key={o} onMouseDown={e => e.preventDefault()} onClick={() => escolher(o)}
+              className="block w-full text-left px-3 py-2 text-sm hover:bg-amber-50">{o}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const paraTexto = (iso: string) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '');
+function paraIso(texto: string, completar = false) {
+  let n = texto.replace(/\D/g, '');
+  if (completar && n.length === 4) n += new Date().getFullYear();
+  if (completar && n.length === 6) n = `${n.slice(0, 4)}20${n.slice(4)}`;
+  if (n.length !== 8) return '';
+  const iso = `${n.slice(4)}-${n.slice(2, 4)}-${n.slice(0, 2)}`;
+  const d = new Date(`${iso}T12:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso && iso >= '2000' ? iso : '';
+}
+
+// Data digitada: 05102026, 051026 ou só 0510 (ano atual)
+export function CampoData({ valor, onChange }: { valor: string; onChange: (v: string) => void }) {
+  const [texto, setTexto] = useState(paraTexto(valor));
+  const [invalida, setInvalida] = useState(false);
+  return (
+    <div>
+      <input className="input" inputMode="numeric" placeholder="dd/mm/aaaa" maxLength={10} value={texto}
+        onChange={e => {
+          const n = e.target.value.replace(/\D/g, '').slice(0, 8);
+          setTexto([n.slice(0, 2), n.slice(2, 4), n.slice(4)].filter(Boolean).join('/'));
+          setInvalida(false);
+          onChange(paraIso(n));
+        }}
+        onBlur={() => {
+          const iso = paraIso(texto, true);
+          if (iso) { setTexto(paraTexto(iso)); onChange(iso); }
+          setInvalida(!!texto && !iso);
+        }} />
+      {invalida && <span className="text-xs text-red-600">Data inválida</span>}
+    </div>
+  );
+}

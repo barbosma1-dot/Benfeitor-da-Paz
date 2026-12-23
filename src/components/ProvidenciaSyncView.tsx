@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { DISPONIVEIS, REFERENCIAS, lerObs, montarObs, GraficoMensal } from './Extras.js';
+import { DISPONIVEIS, REFERENCIAS, lerObs, montarObs, GraficoMensal, CampoSugestao, CampoData } from './Extras.js';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -720,6 +720,10 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
       setErro('Selecione um membro cadastrado ou informe o nome (quando o membro ainda não está no banco).');
       return;
     }
+    if (!form.data_recebimento) {
+      setErro('Informe uma data de recebimento válida.');
+      return;
+    }
     setSalvando(true);
     setErro(null);
     try {
@@ -878,6 +882,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
           footer={<ModalActions onCancel={() => setModalAberto(false)} onConfirm={salvar} confirmLabel="Salvar" loading={salvando} />}
         >
           <div className="space-y-4">
+            {erro && <p className="text-sm text-red-600">{erro}</p>}
             <div className="space-y-3">
               <Campo label="Membro cadastrado">
                 <MembroBusca
@@ -892,7 +897,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
                 </Campo>
               )}
               <Campo label="Data de recebimento">
-                <input type="date" value={form.data_recebimento} onChange={e => setForm({ ...form, data_recebimento: e.target.value })} className="input" />
+                <CampoData valor={form.data_recebimento} onChange={v => setForm(f => ({ ...f, data_recebimento: v }))} />
               </Campo>
               <div className="grid grid-cols-2 gap-3">
                 <Campo label="Valor 10%">
@@ -902,19 +907,14 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
                   <input type="number" step="0.01" value={form.valor_5} onChange={e => setForm({ ...form, valor_5: e.target.value })} className="input" />
                 </Campo>
               </div>
-              <Campo label="Disponível">
-                <select value={form.disponivel} onChange={e => setForm({ ...form, disponivel: e.target.value })} className="input">
-                  <option value="">— Selecionar —</option>
-                  {form.disponivel && !DISPONIVEIS.includes(form.disponivel) && <option>{form.disponivel}</option>}
-                  {DISPONIVEIS.map(d => <option key={d}>{d}</option>)}
-                </select>
-              </Campo>
-              <Campo label="Referência">
-                <select value={lerObs(form.observacao).ref} onChange={e => setForm({ ...form, observacao: montarObs(e.target.value, lerObs(form.observacao).texto) })} className="input">
-                  <option value="">— Selecionar —</option>
-                  {REFERENCIAS.map(r => <option key={r}>{r}</option>)}
-                </select>
-              </Campo>
+              <div>
+                <span className="block text-xs font-medium text-gray-600 mb-1">Disponível</span>
+                <CampoSugestao valor={form.disponivel} opcoes={DISPONIVEIS} onChange={v => setForm(f => ({ ...f, disponivel: v }))} />
+              </div>
+              <div>
+                <span className="block text-xs font-medium text-gray-600 mb-1">Referência</span>
+                <CampoSugestao valor={lerObs(form.observacao).ref} opcoes={REFERENCIAS} onChange={v => setForm(f => ({ ...f, observacao: montarObs(v, lerObs(f.observacao).texto) }))} />
+              </div>
               <Campo label="Observação">
                 <textarea value={form.observacao} onChange={e => setForm({ ...form, observacao: e.target.value })} className="input" rows={2} />
               </Campo>
