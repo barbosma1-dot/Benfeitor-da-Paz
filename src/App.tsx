@@ -23,7 +23,9 @@ const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
 const WopDiffPanel = React.lazy(() => import('./components/WopDiffPanel.js'));
 const PoSyncPanel = React.lazy(() => import('./components/PoSyncPanel.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
-const LancamentosView = React.lazy(() => import('./components/LancamentosView.js'));
+const BenfeitoriasLista = React.lazy(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
+const LancamentosTab = React.lazy(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
+const AniversariosMembros = React.lazy(() => import('./components/Extras.js').then(m => ({ default: m.AniversariosMembros })));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
@@ -746,10 +748,9 @@ export default function App() {
   const sidebarLinks = [
     { id: 'dashboard', label: 'Painel de Métricas', icon: TrendingUp },
     { id: 'benfeitores', label: 'Benfeitores', icon: Users },
-    { id: 'lancamentos', label: 'Lançamentos', icon: ListChecks },
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
-    { id: 'membros', label: 'Partilha (Membros)', icon: HeartHandshake },
+    { id: 'membros', label: 'Comunhão de Bens', icon: HeartHandshake },
     { id: 'providencia', label: 'Central de Sincronização', icon: Database },
     { id: 'admin', label: 'Painel de Administração', icon: Shield }
   ];
@@ -1129,19 +1130,15 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'lancamentos' && (
-                  <LancamentosView
-                    token={sessionToken || ''}
-                    selectedMissaoId={selectedMissaoId}
-                    benfeitores={benfeitores}
-                    tipos={tipos}
-                    benfeitorias={benfeitorias}
-                    onAddBenfeitoria={handleAddBenfeitoria}
-                    onDeleteBenfeitoria={handleDeleteBenfeitoria}
-                  />
+                {activeTab === 'benfeitores' && !selectedBenfeitorId && (
+                  <div className="p-2 md:p-8">
+                    <BenfeitoriasLista benfeitores={benfeitores} tipos={tipos} benfeitorias={benfeitorias} onAdd={handleAddBenfeitoria} onDelete={handleDeleteBenfeitoria} />
+                  </div>
                 )}
 
                 {activeTab === 'notificacoes' && (
+                  <>
+                  <AniversariosMembros token={sessionToken || ''} missaoId={selectedMissaoId} />
                   <NotificacoesView 
                     notificacoes={notificacoes}
                     benfeitores={benfeitores}
@@ -1150,6 +1147,7 @@ export default function App() {
                     onRefresh={handleFullSync}
                     loading={loadingData}
                   />
+                  </>
                 )}
 
                 {activeTab === 'mensagens' && (
@@ -1164,6 +1162,7 @@ export default function App() {
 
                 {activeTab === 'membros' && (
                   <>
+                    <LancamentosTab apiFetch={(url: string, o: RequestInit = {}) => fetch(url, { ...o, headers: { Authorization: `Bearer ${sessionToken || ''}`, 'X-Missao-Id': selectedMissaoId || '', ...(o.headers || {}) } })} />
                     <MembrosView 
                       membros={membros}
                       mensagens={mensagens}
