@@ -1075,7 +1075,8 @@ export class SupabaseDB {
       valor_5: l.valor_5 ?? 0,
       observacao: l.observacao || null,
       mensagem_enviada: l.mensagem_enviada ?? false,
-      data_ultimo_envio: l.data_ultimo_envio || null
+      data_ultimo_envio: l.data_ultimo_envio || null,
+      a_revisar: !!(l as any).a_revisar
     }]).select().single();
     if (error) throw error;
     return data;
