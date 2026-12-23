@@ -50,7 +50,7 @@ function Tabela({ titulo, linhas }: { titulo: string; linhas: Record<string, any
   );
 }
 
-export function Relatorios({ token, missaoId }: { token: string; missaoId: string }) {
+function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
   const [aba, setAba] = useState<typeof ABAS[number]>('Membros');
   const [d, setD] = useState<{ membros: any[]; benfeitores: any[]; grupos: any[]; lanc: any[] } | null>(null);
   const [erro, setErro] = useState('');
@@ -65,7 +65,7 @@ export function Relatorios({ token, missaoId }: { token: string; missaoId: strin
     };
     setD(null); setErro('');
     Promise.all(['/api/membros', '/api/benfeitores', '/api/grupos', '/api/lancamentos-cb'].map(get))
-      .then(([membros, benfeitores, grupos, lanc]) => setD({ membros, benfeitores, grupos, lanc }))
+      .then(r => { const [membros, benfeitores, grupos, lanc] = r.map(x => (Array.isArray(x) ? x : [])); setD({ membros, benfeitores, grupos, lanc }); })
       .catch(e => setErro(e.message));
   }, [token, missaoId]);
 
@@ -126,4 +126,19 @@ export function Relatorios({ token, missaoId }: { token: string; missaoId: strin
       <div key={aba}><Tabela titulo={aba === 'Extrato' && nome ? `Extrato ${nome}` : aba} linhas={linhas} /></div>
     </div>
   );
+}
+
+// Se algo falhar, mostra o motivo em vez de deixar a tela em branco
+class Protecao extends React.Component<any, { erro: string }> {
+  state = { erro: '' };
+  static getDerivedStateFromError(e: any) { return { erro: String(e?.message || e) }; }
+  render() {
+    const { erro } = this.state;
+    if (!erro) return (this as any).props.children;
+    return <p className="p-4 text-red-600">Erro ao abrir os relatórios: {erro}</p>;
+  }
+}
+
+export function Relatorios(props: { token: string; missaoId: string }) {
+  return <Protecao><Conteudo {...props} /></Protecao>;
 }
