@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { REFERENCIAS, lerObs } from './Extras.js';
+import { gerarPdf, baixar, compartilhar } from './relatorioPdf.js';
+import { CadastroModal } from './Cadastro.js';
 
 const MESES = REFERENCIAS.slice(0, 12);
 const ABAS = ['Membros', 'Benfeitores', 'Grupos', 'SIM/NÃO', 'Extrato'] as const;
@@ -24,7 +26,7 @@ function referencia(l: any) {
   return { ref, ano };
 }
 
-function Tabela({ titulo, linhas }: { titulo: string; linhas: Record<string, any>[] }) {
+function Tabela({ titulo, linhas, ids, onEditar }: { titulo: string; linhas: Record<string, any>[]; ids?: any[]; onEditar?: (r: any) => void }) {
   const [busca, setBusca] = useState('');
   const filtradas = linhas.filter(l => Object.values(l).join(' ').toLowerCase().includes(busca.toLowerCase()));
   const colunas = Object.keys(linhas[0] || {});
@@ -33,17 +35,19 @@ function Tabela({ titulo, linhas }: { titulo: string; linhas: Record<string, any
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filtradas), titulo.replace(/\//g, '-').slice(0, 31));
     XLSX.writeFile(wb, `${titulo.replace(/\//g, '-')}.xlsx`);
   };
+  const pdf = () => baixar(gerarPdf([`RELATÓRIO - ${titulo.toUpperCase()}`, `Emitido em ${new Date().toLocaleDateString('pt-BR')}`], filtradas), `${titulo.replace(/\//g, '-')}.pdf`);
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
         <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar..." className="flex-1 border rounded-lg p-2 text-sm" />
-        <button onClick={exportar} className="border rounded-lg px-3 text-sm">Exportar</button>
+        <button onClick={pdf} disabled={!filtradas.length} className="border rounded-lg px-3 text-sm">PDF</button>
+        <button onClick={exportar} className="border rounded-lg px-3 text-sm">Excel</button>
       </div>
       <p className="text-xs text-gray-500">{filtradas.length} registro(s)</p>
       <div className="overflow-auto max-h-[60vh]">
         <table className="text-xs whitespace-nowrap w-full">
-          <thead><tr>{colunas.map(c => <th key={c} className="text-left p-2 border-b">{c}</th>)}</tr></thead>
-          <tbody>{filtradas.map((l, i) => <tr key={i} className="border-b border-gray-100">{colunas.map(c => <td key={c} className="p-2">{l[c]}</td>)}</tr>)}</tbody>
+          <thead><tr>{onEditar && <th className="border-b" />}{colunas.map(c => <th key={c} className="text-left p-2 border-b">{c}</th>)}</tr></thead>
+          <tbody>{filtradas.map((l, i) => <tr key={i} className="border-b border-gray-100">{onEditar && <td className="p-2"><button className="text-amber-600 underline" onClick={() => onEditar(ids![linhas.indexOf(l)])}>Editar</button></td>}{colunas.map(c => <td key={c} className="p-2">{l[c]}</td>)}</tr>)}</tbody>
         </table>
       </div>
     </div>
@@ -56,6 +60,10 @@ function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
   const [erro, setErro] = useState('');
   const [ano, setAno] = useState(new Date().getFullYear());
   const [membro, setMembro] = useState('');
+  const [de, setDe] = useState(0);
+  const [ate, setAte] = useState(new Date().getMonth());
+  const [edicao, setEdicao] = useState<any>(null);
+  const [versao, setVersao] = useState(0);
 
   useEffect(() => {
     const get = async (u: string) => {
@@ -63,11 +71,11 @@ function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
       if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`);
       return r.json();
     };
-    setD(null); setErro('');
+    setErro('');
     Promise.all(['/api/membros', '/api/benfeitores', '/api/grupos', '/api/lancamentos-cb'].map(get))
       .then(r => { const [membros, benfeitores, grupos, lanc] = r.map(x => (Array.isArray(x) ? x : [])); setD({ membros, benfeitores, grupos, lanc }); })
       .catch(e => setErro(e.message));
-  }, [token, missaoId]);
+  }, [token, missaoId, versao]);
 
   if (erro) return <p className="p-4 text-red-600">{erro}</p>;
   if (!d) return <p className="p-4">Carregando...</p>;
@@ -97,17 +105,32 @@ function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
       'ID': m.ref_externo_id, 'Nome': m.nome, 'Tipo': m.tipo_membro, 'Grupo': grupo(m.grupo_id),
       ...Object.fromEntries([...MESES, '13°'].map(r => [r, pagos.has(`${m.id}|${r}`) ? 'SIM' : 'NÃO'])) }));
   }
-  if (aba === 'Extrato' && membro) {
-    const meus = doAno.filter(l => l.membro_id === membro)
-      .sort((a, b) => REFERENCIAS.indexOf(a.ref) - REFERENCIAS.indexOf(b.ref) || (a.data_recebimento || '').localeCompare(b.data_recebimento || ''));
-    linhas = meus.map(l => ({ 'Referência': l.ref, 'Data de recebimento': dt(l.data_recebimento), 'Fundo de Evangelização 10%': brl(Number(l.valor_10)),
-      'Fundo de Comunhão 5%': brl(Number(l.valor_5)), 'Total': brl(Number(l.valor_10) + Number(l.valor_5)) }));
-    if (meus.length) {
-      const s10 = meus.reduce((t, l) => t + Number(l.valor_10), 0), s5 = meus.reduce((t, l) => t + Number(l.valor_5), 0);
-      linhas.push({ 'Referência': 'TOTAL', 'Data de recebimento': '', 'Fundo de Evangelização 10%': brl(s10), 'Fundo de Comunhão 5%': brl(s5), 'Total': brl(s10 + s5) });
-    }
+  const pessoa = membros.find(m => m.id === membro);
+  const nome = pessoa?.nome;
+  let s10 = 0, s5 = 0;
+  if (aba === 'Extrato' && pessoa) {
+    // mês do período: o da referência; 13°, Investimento etc. usam o mês do recebimento
+    const mes = (l: any) => { const i = MESES.indexOf(l.ref); return i >= 0 ? i : Number((l.data_recebimento || '').slice(5, 7)) - 1; };
+    const meus = doAno.filter(l => l.membro_id === membro && mes(l) >= de && mes(l) <= ate)
+      .sort((a, b) => mes(a) - mes(b) || (a.data_recebimento || '').localeCompare(b.data_recebimento || ''));
+    linhas = meus.map(l => ({ 'Data de Recebimento': dt(l.data_recebimento), 'Referência': l.ref, 'Fundo de Evangelização - 10%': brl(Number(l.valor_10)),
+      'Fundo de Comunhão - 5%': brl(Number(l.valor_5)), 'Total': brl(Number(l.valor_10) + Number(l.valor_5)) }));
+    s10 = meus.reduce((t, l) => t + Number(l.valor_10), 0);
+    s5 = meus.reduce((t, l) => t + Number(l.valor_5), 0);
+    if (meus.length) linhas.push({ 'Data de Recebimento': 'TOTAL', 'Referência': '', 'Fundo de Evangelização - 10%': brl(s10), 'Fundo de Comunhão - 5%': brl(s5), 'Total': brl(s10 + s5) });
   }
-  const nome = membros.find(m => m.id === membro)?.nome;
+  const periodo = `${MESES[de]} a ${MESES[ate]} de ${ano}`;
+  const mensagem = `Shalom, ${nome?.split(' ')[0]}! Segue o seu extrato individual da Comunhão de Bens (${periodo}).\n10%: ${brl(s10)}\n5%: ${brl(s5)}\nTotal: ${brl(s10 + s5)}\nDeus lhe pague pela sua fidelidade!`;
+  const pdfExtrato = () => gerarPdf(['RELATÓRIO DE EXTRATO INDIVIDUAL DE COMUNHÃO DE BENS', `OLÁ, ${nome?.toUpperCase()}!`,
+    'SEU EXTRATO INDIVIDUAL DA COMUNHÃO DE BENS', `PERÍODO: ${periodo.toUpperCase()}`], linhas);
+  const arquivo = `Extrato ${nome} ${ano}.pdf`;
+  const fone = (pessoa?.telefone || '').replace(/\D/g, '');
+  const whats = fone.length >= 10 ? (fone.length <= 11 ? `55${fone}` : fone) : '';
+
+  const headers = { Authorization: `Bearer ${token}`, 'X-Missao-Id': missaoId || '' };
+  const tipoCadastro = aba === 'Membros' ? 'membro' : aba === 'Benfeitores' ? 'benfeitor' : null;
+  const registros = aba === 'Membros' ? membros : [...d.benfeitores].sort(porCodigo);
+  const novo = () => setEdicao(aba === 'Membros' ? { ref_externo_id: String(Math.max(0, ...membros.map(m => Number(m.ref_externo_id) || 0)) + 1) } : {});
 
   return (
     <div className="bg-white text-gray-800 rounded-xl p-4 space-y-3">
@@ -123,7 +146,27 @@ function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
           {membros.map(m => <option key={m.id} value={m.id}>{m.ref_externo_id} · {m.nome}</option>)}
         </select>
       )}
-      <div key={aba}><Tabela titulo={aba === 'Extrato' && nome ? `Extrato ${nome}` : aba} linhas={linhas} /></div>
+      {aba === 'Extrato' && (
+        <div className="flex gap-2 items-center text-sm">
+          De <select value={de} onChange={e => { const v = Number(e.target.value); setDe(v); if (v > ate) setAte(v); }} className="border rounded-lg p-2">{MESES.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
+          até <select value={ate} onChange={e => { const v = Number(e.target.value); setAte(v); if (v < de) setDe(v); }} className="border rounded-lg p-2">{MESES.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
+        </div>
+      )}
+      {tipoCadastro && <button onClick={novo} className="bg-amber-600 text-white rounded-lg px-3 py-2 text-sm">+ Novo {tipoCadastro}</button>}
+      {aba === 'Extrato' && linhas.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <button onClick={() => compartilhar(pdfExtrato(), arquivo, mensagem)} className="bg-green-600 text-white rounded-lg px-3 py-2">Enviar PDF</button>
+          {whats
+            ? <a href={`https://wa.me/${whats}?text=${encodeURIComponent(mensagem)}`} target="_blank" rel="noreferrer" className="bg-green-600 text-white rounded-lg px-3 py-2">Mensagem no WhatsApp do membro</a>
+            : <span className="text-red-600 py-2">Membro sem WhatsApp: edite o cadastro.</span>}
+          <button onClick={() => baixar(pdfExtrato(), arquivo)} className="border rounded-lg px-3 py-2">Baixar PDF</button>
+        </div>
+      )}
+      <div key={aba}><Tabela titulo={aba === 'Extrato' && nome ? `Extrato ${nome}` : aba} linhas={linhas} ids={tipoCadastro ? registros : undefined} onEditar={tipoCadastro ? setEdicao : undefined} /></div>
+      {edicao && tipoCadastro && (
+        <CadastroModal tipo={tipoCadastro} inicial={edicao} grupos={d.grupos} existentes={registros} headers={headers}
+          onFechar={() => setEdicao(null)} onSalvo={() => { setEdicao(null); setVersao(v => v + 1); }} />
+      )}
     </div>
   );
 }
