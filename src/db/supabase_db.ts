@@ -585,7 +585,9 @@ export class SupabaseDB {
       valor: d.valor !== undefined ? d.valor : null,
       descricao: d.descricao || null,
       data: d.data,
-      confirmado_10: d.confirmado_10 ?? false
+      confirmado_10: d.confirmado_10 ?? false,
+      disponivel: (d as any).disponivel || null,
+      a_revisar: !!(d as any).a_revisar
     }]).select().single();
 
     if (error) throw error;
