@@ -25,6 +25,7 @@ const PoSyncPanel = React.lazy(() => import('./components/PoSyncPanel.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
 const BenfeitoriasLista = React.lazy(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
 const LancamentosTab = React.lazy(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
+const Relatorios = React.lazy(() => import('./components/Relatorios.js').then(m => ({ default: m.Relatorios })));
 const AniversariosMembros = React.lazy(() => import('./components/Extras.js').then(m => ({ default: m.AniversariosMembros })));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
@@ -37,7 +38,7 @@ import {
   NivelAcesso
 } from './types.js';
 
-type Tab = 'dashboard' | 'benfeitores' | 'lancamentos' | 'notificacoes' | 'mensagens' | 'membros' | 'providencia' | 'admin';
+type Tab = 'dashboard' | 'benfeitores' | 'lancamentos' | 'notificacoes' | 'mensagens' | 'membros' | 'relatorios' | 'providencia' | 'admin';
 
 export default function App() {
   
@@ -751,6 +752,7 @@ export default function App() {
     { id: 'notificacoes', label: 'Alertas Aniversário', icon: Calendar },
     { id: 'mensagens', label: 'Templates de Mensagens', icon: MessageSquare },
     { id: 'membros', label: 'Comunhão de Bens', icon: HeartHandshake },
+    { id: 'relatorios', label: 'Relatórios', icon: Database },
     { id: 'providencia', label: 'Central de Sincronização', icon: Database },
     { id: 'admin', label: 'Painel de Administração', icon: Shield }
   ];
@@ -1175,6 +1177,8 @@ export default function App() {
                     <WopDiffPanel />
                   </>
                 )}
+
+                {activeTab === 'relatorios' && <Relatorios token={sessionToken || ''} missaoId={selectedMissaoId} />}
 
                 {activeTab === 'providencia' && (
                   <ProvidenciaSyncView
