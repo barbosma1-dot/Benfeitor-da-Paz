@@ -34,28 +34,34 @@ export default function NotificacoesView({
   const [compiledBody, setCompiledBody] = useState('');
   const [copied, setCopied] = useState(false);
 
-  // Filtrar apenas as notificações "pendentes" ou mostrar histórico
-  const [filterType, setFilterType] = useState<'pendente' | 'todas'>('pendente');
-
-  // Um só quadro: alertas dos benfeitores + aniversários de membros (Comunidade e Obra)
+  // Períodos de aniversário: benfeitores e membros (Comunidade e Obra) no mesmo quadro
+  const [periodo, setPeriodo] = useState('hoje');
   const pessoas: any[] = [...benfeitores, ...membros];
   const tipoDe = (id: string) => {
     const m = membros.find(x => x.id === id);
     return !m ? 'Benfeitor' : /obra/i.test(m.tipo_membro || '') ? 'Obra' : 'Comunidade';
   };
-  const distancia = (n: any) => {
-    const d = pessoas.find(x => x.id === n.benfeitor_id)?.data_nascimento;
-    if (!d) return 999;
-    const hoje = new Date();
-    const dias = Math.abs(Date.UTC(hoje.getFullYear(), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) - Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())) / 86400000;
-    return Math.min(dias, 365 - dias);
-  };
-  const mesAtual = new Date().getMonth() + 1;
-  const deMembros = membros
-    .filter(m => m.data_nascimento && m.situacao !== 'inativo' && (filterType === 'todas' || Number(m.data_nascimento.slice(5, 7)) === mesAtual))
-    .map(m => ({ id: `m:${m.id}`, benfeitor_id: m.id, status: 'membro', data_gatilho: '' }) as any);
-  const listNotificacoes = [...notificacoes.filter(n => filterType === 'todas' || n.status === 'pendente'), ...deMembros]
-    .sort((a, b) => distancia(a) - distancia(b));
+  const agora = new Date();
+  const hoje = Date.UTC(agora.getFullYear(), agora.getMonth(), agora.getDate());
+  const comDatas = pessoas
+    .filter(p => p.data_nascimento && p.situacao !== 'inativo' && p.status !== 'inativo')
+    .map(p => {
+      const mes = Number(p.data_nascimento.slice(5, 7)) - 1, dia = Number(p.data_nascimento.slice(8, 10));
+      const [anterior, atual, seguinte] = [-1, 0, 1].map(n => Math.round((Date.UTC(agora.getFullYear() + n, mes, dia) - hoje) / 86400000));
+      return { p, mes, dia, proximo: atual >= 0 ? atual : seguinte, passado: atual <= 0 ? atual : anterior };
+    });
+  const PERIODOS: [string, string, (x: typeof comDatas[number]) => boolean, (x: typeof comDatas[number]) => number][] = [
+    ['hoje', 'Hoje', x => x.proximo === 0, () => 0],
+    ['ultima', 'Última semana', x => x.passado < 0 && x.passado >= -7, x => -x.passado],
+    ['proxima', 'Próxima semana', x => x.proximo > 0 && x.proximo <= 7, x => x.proximo],
+    ['mes', 'Este mês', x => x.mes === agora.getMonth(), x => x.dia],
+    ['prox_mes', 'Próximo mês', x => x.mes === (agora.getMonth() + 1) % 12, x => x.dia],
+  ];
+  const [, nomePeriodo, pertence, ordem] = PERIODOS.find(x => x[0] === periodo)!;
+  const listNotificacoes = comDatas.filter(pertence)
+    .sort((a, b) => ordem(a) - ordem(b) || a.p.nome.localeCompare(b.p.nome))
+    .map(({ p }) => notificacoes.find(n => n.benfeitor_id === p.id && n.status === 'pendente')
+      || ({ id: `m:${p.id}`, benfeitor_id: p.id, status: 'membro', data_gatilho: '' } as any));
 
   const handleSelectNotif = (n: NotificacaoPendente) => {
     setSelectedNotif(n);
@@ -118,23 +124,18 @@ export default function NotificacoesView({
             </button>
           </div>
 
-          <div className="flex bg-gray-50 p-1 rounded-lg">
-            <button
-              onClick={() => { setFilterType('pendente'); setSelectedNotif(null); }}
-              className={`flex-1 text-center py-1 text-xs font-semibold rounded-md cursor-pointer transition-all ${
-                filterType === 'pendente' ? 'bg-white shadow-xs text-gray-800' : 'text-gray-400 hover:text-gray-600'
-              }`}
-            >
-              Pendentes
-            </button>
-            <button
-              onClick={() => { setFilterType('todas'); setSelectedNotif(null); }}
-              className={`flex-1 text-center py-1 text-xs font-semibold rounded-md cursor-pointer transition-all ${
-                filterType === 'todas' ? 'bg-white shadow-xs text-gray-800' : 'text-gray-400 hover:text-gray-600'
-              }`}
-            >
-              Todas Históricas
-            </button>
+          <div className="flex flex-wrap gap-1.5">
+            {PERIODOS.map(([id, rotulo, filtro]) => (
+              <button
+                key={id}
+                onClick={() => { setPeriodo(id); setSelectedNotif(null); }}
+                className={`px-2.5 py-1.5 text-xs font-semibold rounded-md cursor-pointer border ${
+                  periodo === id ? 'bg-yellow-500 border-yellow-500 text-white' : 'border-gray-200 text-gray-500'
+                }`}
+              >
+                {rotulo} ({comDatas.filter(filtro).length})
+              </button>
+            ))}
           </div>
         </div>
 
@@ -142,7 +143,7 @@ export default function NotificacoesView({
         <div className="flex-1 overflow-y-auto divide-y divide-gray-50">
           {listNotificacoes.length === 0 ? (
             <div className="p-8 text-center text-gray-400 text-xs py-20">
-              Nenhum alerta {filterType === 'pendente' ? 'pendente' : 'cadastrado'}.
+              Nenhum aniversário em: {nomePeriodo.toLowerCase()}.
             </div>
           ) : (
             listNotificacoes.map(n => {
@@ -173,14 +174,11 @@ export default function NotificacoesView({
                       </p>
                     </div>
                   </div>
-                  <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                    <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                      n.status === 'pendente' ? 'bg-amber-50 text-amber-700 border border-amber-100' :
-                      n.status === 'enviada' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 'bg-gray-100 text-gray-500'
-                    }`}>
-                      {n.status === 'membro' ? tipoDe(n.benfeitor_id) : n.status}
+                  {n.status === 'pendente' && (
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100 flex-shrink-0">
+                      pendente
                     </span>
-                  </div>
+                  )}
                 </div>
               );
             })
