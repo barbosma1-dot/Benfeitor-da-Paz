@@ -26,7 +26,6 @@ const AdminView = React.lazy(() => import('./components/AdminView.js'));
 import { Relatorios } from './components/Relatorios.js';
 const BenfeitoriasLista = React.lazy(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
 const LancamentosTab = React.lazy(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
-const AniversariosMembros = React.lazy(() => import('./components/Extras.js').then(m => ({ default: m.AniversariosMembros })));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
@@ -545,10 +544,13 @@ export default function App() {
         const nova = await res.json();
         setBenfeitorias(prev => [nova, ...prev]);
         await handleFullSync();
+      } else {
+        throw new Error((await res.json().catch(() => ({} as any))).error || `erro ${res.status}`);
       }
     } catch (e) {
       console.error(e);
-      alert('Erro ao lançar benfeitoria.');
+      alert('Erro ao lançar benfeitoria: ' + ((e as any)?.message || 'sem conexão'));
+      throw e; // mantém o formulário aberto
     }
   };
 
@@ -598,10 +600,14 @@ export default function App() {
         const nova = await res.json();
         setInteracoes(prev => [nova, ...prev]);
         await loadStats();
+      } else {
+        const err = await res.json().catch(() => ({} as any));
+        throw new Error(err.error || `erro ${res.status}`);
       }
     } catch (e) {
       console.error(e);
-      alert('Erro ao gravar interatividade.');
+      alert('A ligação não foi gravada: ' + ((e as any)?.message || 'sem conexão'));
+      throw e; // mantém o formulário e o áudio para tentar de novo
     }
   };
 
@@ -1113,6 +1119,7 @@ export default function App() {
 
                 {activeTab === 'benfeitores' && (
                   <BenfeitoresView 
+                    apiFetch={apiFetch}
                     benfeitores={benfeitores}
                     tipos={tipos}
                     benfeitorias={benfeitorias}
@@ -1140,8 +1147,8 @@ export default function App() {
 
                 {activeTab === 'notificacoes' && (
                   <>
-                  <AniversariosMembros token={sessionToken || ''} missaoId={selectedMissaoId} />
                   <NotificacoesView 
+                    membros={membros}
                     notificacoes={notificacoes}
                     benfeitores={benfeitores}
                     mensagens={mensagens}
