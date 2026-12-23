@@ -556,8 +556,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           valor_5: body.valor_5 ? Number(body.valor_5) : 0,
           observacao: body.observacao,
           mensagem_enviada: body.mensagem_enviada ?? false,
-          data_ultimo_envio: body.data_ultimo_envio
-        });
+          data_ultimo_envio: body.data_ultimo_envio,
+          a_revisar: !!body.a_revisar
+        } as any);
         return new Response(JSON.stringify(newL), { status: 201, headers });
       }
 
