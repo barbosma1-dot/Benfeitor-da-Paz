@@ -23,9 +23,9 @@ const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
 const WopDiffPanel = React.lazy(() => import('./components/WopDiffPanel.js'));
 const PoSyncPanel = React.lazy(() => import('./components/PoSyncPanel.js'));
 const AdminView = React.lazy(() => import('./components/AdminView.js'));
+import { Relatorios } from './components/Relatorios.js';
 const BenfeitoriasLista = React.lazy(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
 const LancamentosTab = React.lazy(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
-const Relatorios = React.lazy(() => import('./components/Relatorios.js').then(m => ({ default: m.Relatorios })));
 const AniversariosMembros = React.lazy(() => import('./components/Extras.js').then(m => ({ default: m.AniversariosMembros })));
 const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
 
