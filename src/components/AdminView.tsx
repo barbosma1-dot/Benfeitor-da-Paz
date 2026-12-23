@@ -28,6 +28,16 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
   const [showRegForm, setShowRegForm] = useState(false);
   const [regNome, setRegNome] = useState('');
   const [regDesc, setRegDesc] = useState('');
+  // Tocar na linha abre a edição (mesmo efeito do lápis)
+  const abrirEdicao = (e: React.MouseEvent<HTMLTableRowElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const linha = e.currentTarget;
+    const lapis = linha.querySelector<HTMLButtonElement>('button[title^="Editar"]');
+    if (!lapis) return;
+    lapis.click();
+    setTimeout(() => document.querySelector('form')?.scrollIntoView({ behavior: 'smooth' }), 80);
+  };
+
   const [editingReg, setEditingReg] = useState<Regional | null>(null);
 
   // Formulários - Missão
@@ -463,8 +473,8 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
               )}
 
               {/* Lista de Missões */}
-              <div className="bg-white rounded-xl border border-gray-100 overflow-hidden shadow-sm">
-                <table className="w-full text-left border-collapse">
+              <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto shadow-sm">
+                <table className="w-full min-w-[620px] text-left border-collapse">
                   <thead>
                     <tr className="bg-neutral-900 text-white font-bold text-[10px] uppercase tracking-wider border-b border-gray-100">
                       <th className="py-3 px-4">Cidade / Missão</th>
@@ -478,7 +488,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                     {missoes.map(miss => {
                       const reg = regionais.find(r => r.id === miss.regional_id);
                       return (
-                        <tr key={miss.id} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50">
+                        <tr key={miss.id} onClick={abrirEdicao} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50 cursor-pointer">
                           <td className="py-3 px-4 font-extrabold text-neutral-900 flex items-center gap-2">
                             <MapPin className="w-3.5 h-3.5 text-gray-400" />
                             {miss.nome}
@@ -612,8 +622,8 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
               )}
 
               {/* Lista de Regionais */}
-              <div className="bg-white rounded-xl border border-gray-100 overflow-hidden shadow-sm">
-                <table className="w-full text-left border-collapse">
+              <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto shadow-sm">
+                <table className="w-full min-w-[620px] text-left border-collapse">
                   <thead>
                     <tr className="bg-neutral-900 text-white font-bold text-[10px] uppercase tracking-wider border-b border-gray-100">
                       <th className="py-3 px-4">Regional</th>
@@ -623,7 +633,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                   </thead>
                   <tbody>
                     {regionais.map(reg => (
-                      <tr key={reg.id} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50">
+                      <tr key={reg.id} onClick={abrirEdicao} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50 cursor-pointer">
                         <td className="py-3 px-4 font-extrabold text-neutral-900 flex items-center gap-2">
                           <Layers className="w-3.5 h-3.5 text-gray-400" />
                           {reg.nome}
@@ -801,8 +811,8 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
               )}
 
               {/* Lista de Administradores */}
-              <div className="bg-white rounded-xl border border-gray-100 overflow-hidden shadow-sm">
-                <table className="w-full text-left border-collapse">
+              <div className="bg-white rounded-xl border border-gray-100 overflow-x-auto shadow-sm">
+                <table className="w-full min-w-[620px] text-left border-collapse">
                   <thead>
                     <tr className="bg-neutral-900 text-white font-bold text-[10px] uppercase tracking-wider border-b border-gray-100">
                       <th className="py-3 px-4">E-mail do Operador</th>
@@ -817,7 +827,7 @@ export default function AdminView({ token, selectedMissaoId, onRefreshAll, userR
                       const isSuper = adm.nivel_acesso === 'super_admin';
                       const isCoordRegional = adm.nivel_acesso === 'coord_regional';
                       return (
-                        <tr key={adm.id} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50">
+                        <tr key={adm.id} onClick={abrirEdicao} className="border-b border-gray-50 text-xs hover:bg-neutral-50/50 cursor-pointer">
                           <td className="py-3 px-4 font-bold text-neutral-900 flex items-center gap-2">
                             <Mail className="w-3.5 h-3.5 text-gray-400" />
                             {adm.email}

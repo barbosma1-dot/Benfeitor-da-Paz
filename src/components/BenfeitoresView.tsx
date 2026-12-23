@@ -1,3 +1,4 @@
+import { FormBenfeitoria } from './FormBenfeitoria.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { Modal, ModalActions } from '../kit';
 import { 
@@ -26,6 +27,7 @@ interface BenfeitoresViewProps {
   onUpdateBenfeitoria: (id: string, data: any) => Promise<void>;
   onDeleteBenfeitoria: (id: string) => Promise<void>;
   onAddInteracao: (data: any) => Promise<void>;
+  apiFetch: (url: string, options?: RequestInit) => Promise<Response>;
   onAddOracao: (data: any) => Promise<void>;
 }
 
@@ -52,6 +54,7 @@ export default function BenfeitoresView({
   onUpdateBenfeitoria,
   onDeleteBenfeitoria,
   onAddInteracao,
+  apiFetch,
   onAddOracao
 }: BenfeitoresViewProps) {
   
@@ -159,7 +162,7 @@ export default function BenfeitoresView({
       };
 
       mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType.split(';')[0] || 'audio/webm' });
         // Converter blob para base64
         const reader = new FileReader();
         reader.readAsDataURL(audioBlob);
@@ -191,7 +194,7 @@ export default function BenfeitoresView({
     if (!audioBase64) return;
     setTranscribing(true);
     try {
-      const response = await fetch('/api/transcribe', {
+      const response = await apiFetch('/api/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -582,82 +585,8 @@ export default function BenfeitoresView({
                   </div>
 
                   {/* Formulario de Registro Rápido */}
-                  {isAddDoacaoOpen && (
-                    <form onSubmit={submitDoacao} className="bg-yellow-50/30 border border-yellow-200/50 rounded-xl p-3 space-y-2.5 animate-slide-down">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[9px] font-bold text-gray-500">Tipo *</label>
-                          <select
-                            required
-                            value={doacaoTipo}
-                            onChange={(e) => setDoacaoTipo(e.target.value)}
-                            className="w-full bg-white border border-gray-200 rounded p-1 text-xs focus:outline-hidden"
-                          >
-                            <option value="">Selecione...</option>
-                            {tipos.map(t => (
-                              <option key={t.id} value={t.id}>{t.nome}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-[9px] font-bold text-gray-500">Valor (BRL) - se dinheiro</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            placeholder="0,00"
-                            value={doacaoValor}
-                            onChange={(e) => setDoacaoValor(e.target.value)}
-                            className="w-full bg-white border border-gray-200 rounded p-1 text-xs focus:outline-hidden"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[9px] font-bold text-gray-500">Data *</label>
-                          <input
-                            type="date"
-                            required
-                            value={doacaoData}
-                            onChange={(e) => setDoacaoData(e.target.value)}
-                            className="w-full bg-white border border-gray-200 rounded p-1 text-xs focus:outline-hidden"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[9px] font-bold text-gray-500">Descrição</label>
-                          <input
-                            type="text"
-                            placeholder="Ex: Mensalidade Julho"
-                            value={doacaoDesc}
-                            onChange={(e) => setDoacaoDesc(e.target.value)}
-                            className="w-full bg-white border border-gray-200 rounded p-1 text-xs focus:outline-hidden"
-                          />
-                        </div>
-                      </div>
-                      <label className="flex items-center gap-1.5 text-[10px] font-bold text-gray-600 pt-0.5">
-                        <input
-                          type="checkbox"
-                          checked={doacaoConfirmado10}
-                          onChange={(e) => setDoacaoConfirmado10(e.target.checked)}
-                          className="rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
-                        />
-                        Confirmado (SIM 10%)
-                      </label>
-                      <div className="flex justify-end gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setIsAddDoacaoOpen(false)}
-                          className="bg-gray-100 hover:bg-gray-200 text-gray-600 font-semibold text-[10px] py-1 px-2.5 rounded cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          className="bg-yellow-500 hover:bg-yellow-600 text-white font-semibold text-[10px] py-1 px-2.5 rounded shadow-xs cursor-pointer"
-                        >
-                          Gravar
-                        </button>
-                      </div>
-                    </form>
+                  {isAddDoacaoOpen && activeBenfeitor && (
+                    <FormBenfeitoria benfeitorId={activeBenfeitor.id} tipos={tipos} onSalvar={onAddBenfeitoria} onFechar={() => setIsAddDoacaoOpen(false)} />
                   )}
 
                   {/* LTV */}
@@ -857,6 +786,7 @@ export default function BenfeitoresView({
                                 </span>
                               </div>
                               <p className="text-xs font-semibold text-gray-800">{i.resumo}</p>
+                              {i.audio_url && <audio controls preload="none" src={i.audio_url} className="w-full mt-2" />}
                               {i.transcricao_completa && (
                                 <div className="bg-gray-50 border border-gray-100 rounded-lg p-2 mt-1.5">
                                   <p className="text-[9px] uppercase tracking-wider font-bold text-gray-400 mb-1">Transcrição da Ligação:</p>

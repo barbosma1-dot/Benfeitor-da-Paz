@@ -1,3 +1,4 @@
+import { FormBenfeitoria } from './FormBenfeitoria.js';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -211,8 +212,8 @@ export function BenfeitoriasLista({
               </tr>
             )}
             {filtradas.slice(0, limite).map(({ d, nome, tipo }) => (
-              <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50">
-                <td className="px-2 py-2 font-medium text-gray-800">{nome}</td>
+              <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50" style={(d as any).a_revisar ? { background: 'rgba(220,38,38,0.18)' } : undefined}>
+                <td className="px-2 py-2 font-medium text-gray-800">{nome}<span className="block text-xs text-gray-500">{[(d as any).disponivel, d.descricao].filter(Boolean).join(' · ')}</span>{(d as any).a_revisar && <b className="text-xs text-red-600">A REVISAR</b>}</td>
                 <td className="px-2 py-2 text-gray-600 whitespace-nowrap">{d.data || '—'}</td>
                 <td className="px-2 py-2 text-gray-600">{tipo}</td>
                 <td className="px-2 py-2 text-right text-gray-600 whitespace-nowrap">{d.valor != null ? brl(d.valor) : '—'}</td>
@@ -241,49 +242,8 @@ export function BenfeitoriasLista({
       )}
 
       {modalAberto && (
-        <Modal
-          open
-          onClose={() => setModalAberto(false)}
-          title="Nova Benfeitoria"
-          footer={<ModalActions onCancel={() => setModalAberto(false)} onConfirm={salvar} confirmLabel="Salvar" loading={salvando} />}
-        >
-          <div className="space-y-4">
-            {erro && (
-              <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
-                <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" /> <span>{erro}</span>
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <Campo label="Benfeitor">
-                <select value={form.benfeitor_id} onChange={e => setForm({ ...form, benfeitor_id: e.target.value })} className="bp-input">
-                  <option value="">— Selecionar —</option>
-                  {benfeitoresOrdenados.map(b => <option key={b.id} value={b.id}>{b.nome}</option>)}
-                </select>
-              </Campo>
-              <Campo label="Tipo">
-                <select value={form.tipo_id} onChange={e => setForm({ ...form, tipo_id: e.target.value })} className="bp-input">
-                  <option value="">— Selecionar —</option>
-                  {tipos.map(t => <option key={t.id} value={t.id}>{t.nome}</option>)}
-                </select>
-              </Campo>
-              <div className="grid grid-cols-2 gap-3">
-                <Campo label="Data">
-                  <input type="date" value={form.data} onChange={e => setForm({ ...form, data: e.target.value })} className="bp-input" />
-                </Campo>
-                <Campo label="Valor (R$)">
-                  <input type="number" step="0.01" value={form.valor} onChange={e => setForm({ ...form, valor: e.target.value })} className="bp-input" />
-                </Campo>
-              </div>
-              <Campo label="Observação">
-                <textarea value={form.descricao} onChange={e => setForm({ ...form, descricao: e.target.value })} className="bp-input" rows={2} />
-              </Campo>
-              <label className="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" checked={form.confirmado_10} onChange={e => setForm({ ...form, confirmado_10: e.target.checked })} />
-                Confirmado (SIM 10%)
-              </label>
-            </div>
-          </div>
+        <Modal open onClose={() => setModalAberto(false)} title="Nova Benfeitoria">
+          <FormBenfeitoria benfeitores={benfeitoresOrdenados} tipos={tipos} onSalvar={onAdd} onFechar={() => setModalAberto(false)} />
         </Modal>
       )}
       <style>{`.bp-input { width: 100%; font-size: 0.875rem; padding: 0.5rem 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; } .bp-input:focus { outline: none; box-shadow: 0 0 0 2px #f59e0b55; }`}</style>

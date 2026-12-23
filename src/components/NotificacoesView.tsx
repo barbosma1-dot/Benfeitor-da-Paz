@@ -8,6 +8,7 @@ import { NotificacaoPendente, Benfeitor, MensagemPadrao } from '../types.js';
 interface NotificacoesViewProps {
   notificacoes: NotificacaoPendente[];
   benfeitores: Benfeitor[];
+  membros: any[];
   mensagens: MensagemPadrao[];
   onUpdateStatus: (id: string, status: any) => Promise<void>;
   onRefresh: () => void;
@@ -23,6 +24,7 @@ function formatarDiaMesISO(v: string): string {
 export default function NotificacoesView({
   notificacoes,
   benfeitores,
+  membros,
   mensagens,
   onUpdateStatus,
   onRefresh,
@@ -35,17 +37,32 @@ export default function NotificacoesView({
   // Filtrar apenas as notificações "pendentes" ou mostrar histórico
   const [filterType, setFilterType] = useState<'pendente' | 'todas'>('pendente');
 
-  const listNotificacoes = notificacoes.filter(n => {
-    if (filterType === 'pendente') return n.status === 'pendente';
-    return true;
-  }).sort((a, b) => b.data_gatilho.localeCompare(a.data_gatilho));
+  // Um só quadro: alertas dos benfeitores + aniversários de membros (Comunidade e Obra)
+  const pessoas: any[] = [...benfeitores, ...membros];
+  const tipoDe = (id: string) => {
+    const m = membros.find(x => x.id === id);
+    return !m ? 'Benfeitor' : /obra/i.test(m.tipo_membro || '') ? 'Obra' : 'Comunidade';
+  };
+  const distancia = (n: any) => {
+    const d = pessoas.find(x => x.id === n.benfeitor_id)?.data_nascimento;
+    if (!d) return 999;
+    const hoje = new Date();
+    const dias = Math.abs(Date.UTC(hoje.getFullYear(), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) - Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())) / 86400000;
+    return Math.min(dias, 365 - dias);
+  };
+  const mesAtual = new Date().getMonth() + 1;
+  const deMembros = membros
+    .filter(m => m.data_nascimento && m.situacao !== 'inativo' && (filterType === 'todas' || Number(m.data_nascimento.slice(5, 7)) === mesAtual))
+    .map(m => ({ id: `m:${m.id}`, benfeitor_id: m.id, status: 'membro', data_gatilho: '' }) as any);
+  const listNotificacoes = [...notificacoes.filter(n => filterType === 'todas' || n.status === 'pendente'), ...deMembros]
+    .sort((a, b) => distancia(a) - distancia(b));
 
   const handleSelectNotif = (n: NotificacaoPendente) => {
     setSelectedNotif(n);
     setCopied(false);
 
     // Encontrar benfeitor
-    const b = benfeitores.find(x => x.id === n.benfeitor_id);
+    const b = pessoas.find(x => x.id === n.benfeitor_id);
     if (!b) {
       setCompiledBody('');
       return;
@@ -129,7 +146,7 @@ export default function NotificacoesView({
             </div>
           ) : (
             listNotificacoes.map(n => {
-              const b = benfeitores.find(x => x.id === n.benfeitor_id);
+              const b = pessoas.find(x => x.id === n.benfeitor_id);
               const isSelected = selectedNotif?.id === n.id;
               const bData = b?.data_nascimento 
                 ? formatarDiaMesISO(b.data_nascimento) 
@@ -149,6 +166,7 @@ export default function NotificacoesView({
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-xs font-bold text-gray-800 truncate">{b ? b.nome : 'Benfeitor Desconhecido'}</h4>
+                      <h4 className="text-[9px] font-bold uppercase text-amber-600">{tipoDe(n.benfeitor_id)}</h4>
                       <p className="text-[10px] text-gray-500 flex items-center gap-1 font-mono">
                         <Clock className="w-3 h-3 text-gray-400" />
                         Aniversário {bData && `em ${bData}`}
@@ -160,7 +178,7 @@ export default function NotificacoesView({
                       n.status === 'pendente' ? 'bg-amber-50 text-amber-700 border border-amber-100' :
                       n.status === 'enviada' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 'bg-gray-100 text-gray-500'
                     }`}>
-                      {n.status}
+                      {n.status === 'membro' ? tipoDe(n.benfeitor_id) : n.status}
                     </span>
                   </div>
                 </div>
@@ -174,7 +192,7 @@ export default function NotificacoesView({
       <div className="lg:col-span-2 bg-white border border-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-xs">
         {selectedNotif ? (
           (() => {
-            const b = benfeitores.find(x => x.id === selectedNotif.benfeitor_id);
+            const b = pessoas.find(x => x.id === selectedNotif.benfeitor_id);
             if (!b) return null;
 
             return (
