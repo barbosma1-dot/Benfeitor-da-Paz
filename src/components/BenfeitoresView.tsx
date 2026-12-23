@@ -450,7 +450,7 @@ export default function BenfeitoresView({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <h4 className="text-xs font-bold text-gray-800 truncate font-sans">{b.nome}</h4>
+                      <h4 className="text-xs font-bold text-gray-800 truncate font-sans">{(b as any).ref_externo_id ? `${(b as any).ref_externo_id} · ` : ''}{b.nome}</h4>
                       <p className="text-[10px] text-gray-400 truncate font-mono">{b.telefone || b.email || 'Sem contato'}</p>
                       <p className="text-[9px] text-gray-400 mt-0.5 truncate font-sans">Nasc: {dNascimento}</p>
                     </div>

@@ -6,6 +6,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Modal, ModalActions } from '../kit';
 import { HandCoins, HeartHandshake, Plus, Search, Trash2, X, Save, Loader2, AlertTriangle } from 'lucide-react';
 import { Benfeitor, Benfeitoria, TipoBenfeitoria } from '../types.js';
+import { GraficoMensal } from './Extras.js';
 import { LancamentosTab } from './ProvidenciaSyncView.js';
 
 interface LancamentosViewProps {
@@ -91,7 +92,7 @@ const FORM_VAZIO = {
   data: new Date().toISOString().split('T')[0], confirmado_10: false
 };
 
-function BenfeitoriasLista({
+export function BenfeitoriasLista({
   benfeitores, tipos, benfeitorias, onAdd, onDelete
 }: {
   benfeitores: Benfeitor[];
@@ -168,6 +169,7 @@ function BenfeitoriasLista({
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-4 md:p-6 space-y-4">
+      <GraficoMensal itens={benfeitorias.map(d => ({ data: d.data, valor: Number(d.valor || 0) }))} />
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
         <div className="relative flex-1 max-w-sm">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />

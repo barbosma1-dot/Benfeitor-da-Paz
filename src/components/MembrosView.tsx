@@ -203,7 +203,7 @@ export default function MembrosView({
                         {m.nome.slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <h4 className="text-xs font-bold text-gray-800 truncate">{m.nome}</h4>
+                        <h4 className="text-xs font-bold text-gray-800 truncate">{(m as any).ref_externo_id ? `${(m as any).ref_externo_id} · ` : ''}{m.nome}</h4>
                         <p className="text-[9px] text-gray-400 font-mono">Último envio: {jaEnviado ? 'Julho/2026 (Enviado)' : 'Pendente este mês'}</p>
                       </div>
                     </div>
@@ -228,7 +228,7 @@ export default function MembrosView({
               membros.map(m => (
                 <div key={m.id} className="p-4 text-left hover:bg-gray-50 flex flex-col space-y-1">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-gray-800">{m.nome}</h4>
+                    <h4 className="text-xs font-bold text-gray-800">{(m as any).ref_externo_id ? `${(m as any).ref_externo_id} · ` : ''}{m.nome}</h4>
                     <span className="text-[9px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded font-mono">
                       Ref: {m.ref_externo_id || 'N/A'}
                     </span>

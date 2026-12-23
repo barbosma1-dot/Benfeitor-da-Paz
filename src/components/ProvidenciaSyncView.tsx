@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+import { DISPONIVEIS, REFERENCIAS, lerObs, montarObs, GraficoMensal } from './Extras.js';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -642,6 +644,7 @@ export function MembroBusca({
 // ============================================================================
 
 const LANCAMENTO_VAZIO = {
+  a_revisar: false,
   membro_id: '', membro_nome_bruto: '', data_recebimento: '', disponivel: '',
   valor_10: '', valor_5: '', observacao: '', mensagem_enviada: false, data_ultimo_envio: ''
 };
@@ -706,7 +709,8 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
       data_recebimento: l.data_recebimento || '', disponivel: l.disponivel || '',
       valor_10: l.valor_10 != null ? String(l.valor_10) : '', valor_5: l.valor_5 != null ? String(l.valor_5) : '',
       observacao: l.observacao || '', mensagem_enviada: !!l.mensagem_enviada,
-      data_ultimo_envio: l.data_ultimo_envio || ''
+      data_ultimo_envio: l.data_ultimo_envio || '',
+      a_revisar: !!(l as any).a_revisar
     });
     setModalAberto(true);
   };
@@ -769,8 +773,26 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
     return filtrados.sort((a, b) => (b.data_recebimento || '').localeCompare(a.data_recebimento || ''));
   }, [lancamentos, membroPorId, busca]);
 
+  const exportar = () => {
+    const linhas = lancamentosFiltrados.map(l => {
+      const m: any = l.membro_id ? membroPorId.get(l.membro_id) : null;
+      const { ref, texto } = lerObs(l.observacao || '');
+      return { 'Código': m?.ref_externo_id || '', 'Nome': (l as any)._nome, 'Data': l.data_recebimento || '', 'Disponível': l.disponivel || '',
+        'Valor 10%': Number(l.valor_10 || 0), 'Valor 5%': Number(l.valor_5 || 0), 'Referência': ref, 'Observação': montarObs(ref, texto), 'A revisar': (l as any).a_revisar ? 'SIM' : '' };
+    });
+    const ws = XLSX.utils.json_to_sheet(linhas);
+    linhas.forEach((x, i) => ['E', 'F'].forEach(col => {
+      const c = ws[`${col}${i + 2}`];
+      if (c) c.z = x['A revisar'] ? '[Red]#,##0.00' : '#,##0.00';
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Comunhão de Bens');
+    XLSX.writeFile(wb, `Comunhao_de_Bens_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
+    <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
+      <GraficoMensal itens={lancamentos.map(l => ({ data: l.data_recebimento, valor: Number(l.valor_10 || 0) + Number(l.valor_5 || 0) }))} />
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
         <div className="relative flex-1 max-w-sm">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -787,6 +809,7 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
           <button onClick={abrirNovo} className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium px-3 py-2 rounded-lg">
             <Plus className="w-4 h-4" /> Novo Lançamento
           </button>
+          <button onClick={exportar} className="border border-gray-300 text-sm px-3 py-2 rounded-lg">Exportar</button>
         </div>
       </div>
 
@@ -816,8 +839,8 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
               <tr><td colSpan={6} className="px-2 py-8 text-center text-gray-400">Nenhum lançamento encontrado.</td></tr>
             )}
             {lancamentosFiltrados.slice(0, limite).map(l => (
-              <tr key={l.id} className="border-b border-gray-100 hover:bg-gray-50">
-                <td className="px-2 py-2 font-medium text-gray-800">{(l as any)._nome || '—'}</td>
+              <tr key={l.id} className="border-b border-gray-100 hover:bg-gray-50" style={(l as any).a_revisar ? { background: 'rgba(220,38,38,0.18)', boxShadow: 'inset 4px 0 0 #dc2626' } : undefined}>
+                <td className="px-2 py-2 font-medium text-gray-800">{membroPorId.get(l.membro_id || '')?.ref_externo_id ? `${membroPorId.get(l.membro_id || '')?.ref_externo_id} · ` : ''}{(l as any)._nome || '—'}<span className="block text-xs text-gray-500">{l.observacao}</span>{(l as any).a_revisar && <b className="text-xs text-red-600">A REVISAR</b>}</td>
                 <td className="px-2 py-2 text-gray-600">{l.data_recebimento || '—'}</td>
                 <td className="px-2 py-2 text-right text-gray-600">{Number(l.valor_10 || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
                 <td className="px-2 py-2 text-right text-gray-600">{Number(l.valor_5 || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
@@ -880,11 +903,25 @@ export function LancamentosTab({ apiFetch }: { apiFetch: (url: string, options?:
                 </Campo>
               </div>
               <Campo label="Disponível">
-                <input value={form.disponivel} onChange={e => setForm({ ...form, disponivel: e.target.value })} className="input" />
+                <select value={form.disponivel} onChange={e => setForm({ ...form, disponivel: e.target.value })} className="input">
+                  <option value="">— Selecionar —</option>
+                  {form.disponivel && !DISPONIVEIS.includes(form.disponivel) && <option>{form.disponivel}</option>}
+                  {DISPONIVEIS.map(d => <option key={d}>{d}</option>)}
+                </select>
+              </Campo>
+              <Campo label="Referência">
+                <select value={lerObs(form.observacao).ref} onChange={e => setForm({ ...form, observacao: montarObs(e.target.value, lerObs(form.observacao).texto) })} className="input">
+                  <option value="">— Selecionar —</option>
+                  {REFERENCIAS.map(r => <option key={r}>{r}</option>)}
+                </select>
               </Campo>
               <Campo label="Observação">
                 <textarea value={form.observacao} onChange={e => setForm({ ...form, observacao: e.target.value })} className="input" rows={2} />
               </Campo>
+              <label className="flex items-center gap-2 text-sm text-red-600 font-medium">
+                <input type="checkbox" checked={form.a_revisar} onChange={e => setForm({ ...form, a_revisar: e.target.checked })} />
+                A revisar
+              </label>
               <label className="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" checked={form.mensagem_enviada} onChange={e => setForm({ ...form, mensagem_enviada: e.target.checked })} />
                 Mensagem já enviada
