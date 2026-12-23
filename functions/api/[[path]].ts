@@ -461,8 +461,10 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           valor: body.valor ? Number(body.valor) : undefined,
           descricao: body.descricao,
           data: body.data || new Date().toISOString().split('T')[0],
-          confirmado_10: body.confirmado_10 ?? false
-        });
+          confirmado_10: body.confirmado_10 ?? false,
+          disponivel: body.disponivel,
+          a_revisar: !!body.a_revisar
+        } as any);
         return new Response(JSON.stringify(newD), { status: 201, headers });
       }
 
