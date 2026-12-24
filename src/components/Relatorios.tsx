@@ -73,9 +73,12 @@ function Tabela({ titulo, linhas, ids, onEditar, semPdf }: { semPdf?: boolean; t
   );
 }
 
+// Última leitura em memória: a aba reabre na hora e atualiza em segundo plano
+const guardado = new Map<string, any>();
+
 function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
   const [aba, setAba] = useState<typeof ABAS[number]>(ABAS[0]);
-  const [d, setD] = useState<{ membros: any[]; benfeitores: any[]; grupos: any[]; lanc: any[]; benf: any[] } | null>(null);
+  const [d, setD] = useState<{ membros: any[]; benfeitores: any[]; grupos: any[]; lanc: any[]; benf: any[] } | null>(guardado.get(`${token}|${missaoId}`) || null);
   const [erro, setErro] = useState('');
   const [ano, setAno] = useState(new Date().getFullYear());
   const [membro, setMembro] = useState('');
@@ -94,9 +97,13 @@ function Conteudo({ token, missaoId }: { token: string; missaoId: string }) {
       return r.json();
     };
     setErro('');
+    const chave = `${token}|${missaoId}`;
+    setD(guardado.get(chave) || null);
+    let atual = true;
     Promise.all(['/api/membros', '/api/benfeitores', '/api/grupos', '/api/lancamentos-cb', '/api/benfeitorias'].map(get))
-      .then(r => { const [membros, benfeitores, grupos, lanc, benf] = r.map(x => (Array.isArray(x) ? x : [])); setD({ membros, benfeitores, grupos, lanc, benf }); })
+      .then(r => { const [membros, benfeitores, grupos, lanc, benf] = r.map(x => (Array.isArray(x) ? x : [])); const novo = { membros, benfeitores, grupos, lanc, benf }; guardado.set(chave, novo); if (atual) setD(novo); })
       .catch(e => setErro(e.message));
+    return () => { atual = false; };
   }, [token, missaoId, versao]);
 
   if (erro) return <p className="p-4 text-red-600">{erro}</p>;
