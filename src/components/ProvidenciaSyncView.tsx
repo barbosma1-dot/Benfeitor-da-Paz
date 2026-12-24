@@ -1,3 +1,4 @@
+import { CompararPlanilha } from './CompararPlanilha.js';
 import * as XLSX from 'xlsx';
 import { DISPONIVEIS, REFERENCIAS, lerObs, montarObs, GraficoMensal, CampoSugestao, CampoData } from './Extras.js';
 /**
@@ -24,7 +25,7 @@ interface ProvidenciaSyncViewProps {
 }
 
 type Etapa = 'ocioso' | 'lendo' | 'enviando' | 'concluido' | 'erro';
-type SubTab = 'sincronizacao' | 'grupos' | 'metas';
+type SubTab = 'sincronizacao' | 'comparar' | 'grupos' | 'metas';
 
 // ============================================================================
 // Componente principal — abas: Sincronização / Grupos / Lançamentos CB
@@ -46,6 +47,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
 
   const subTabs: { id: SubTab; label: string; icon: any }[] = [
     { id: 'sincronizacao', label: 'Sincronização', icon: FileSpreadsheet },
+    { id: 'comparar', label: 'Comparar', icon: Search },
     { id: 'grupos', label: 'Grupos', icon: Users },
     { id: 'metas', label: 'Metas', icon: Target }
   ];
@@ -76,6 +78,7 @@ export default function ProvidenciaSyncView({ token, selectedMissaoId }: Provide
       </div>
 
       {subTab === 'sincronizacao' && <SincronizacaoTab apiFetch={apiFetch} />}
+      {subTab === 'comparar' && <CompararPlanilha apiFetch={apiFetch} />}
       {subTab === 'grupos' && <GruposTab apiFetch={apiFetch} />}
       {subTab === 'metas' && <MetasTab apiFetch={apiFetch} />}
     </div>

@@ -1,9 +1,5 @@
-import React, { useState } from 'react';
-import { 
-  FileText, MessageSquare, Plus, Edit2, Trash2, 
-  Check, X, Eye, Sparkles, HelpCircle, Save 
-} from 'lucide-react';
-import { MensagemPadrao, TipoMensagem } from '../types.js';
+import React, { useRef, useState } from 'react';
+import { MensagemPadrao } from '../types.js';
 
 interface MensagensViewProps {
   mensagens: MensagemPadrao[];
@@ -13,293 +9,169 @@ interface MensagensViewProps {
   loading: boolean;
 }
 
-export default function MensagensView({
-  mensagens,
-  onAddMensagem,
-  onUpdateMensagem,
-  onDeleteMensagem,
-  loading
-}: MensagensViewProps) {
-  
-  const [selectedMsg, setSelectedMsg] = useState<MensagemPadrao | null>(null);
-  const [isFormOpen, setIsFormOpen] = useState(false);
+// Tipos usados pelo app (aniversário e mensal). Outros tipos são livres.
+const PADRAO: Record<string, string> = { aniversario: 'Aniversário', oracao: 'Oração', mensal_membro: 'Mensal Obra' };
+const rotulo = (t: string) => PADRAO[t] || t;
+const exemplo = (t: string) => t.replace(/{{nome}}/g, 'João').replace(/{{data}}/g, new Date().toLocaleDateString('pt-BR')).replace(/{{conteudo}}/g, 'saúde da família');
 
-  // Campos do Formulário
-  const [formTipo, setFormTipo] = useState<TipoMensagem>('aniversario');
-  const [formTitulo, setFormTitulo] = useState('');
-  const [formCorpo, setFormCorpo] = useState('');
-  const [formAtivo, setFormAtivo] = useState(true);
+// Mostra *negrito*, _itálico_ e ~riscado~ como no WhatsApp
+function formatar(t: string): React.ReactNode[] {
+  return t.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/).map((p, i) => {
+    const meio = p.slice(1, -1);
+    if (/^\*[^*\n]+\*$/.test(p)) return <strong key={i}>{formatar(meio)}</strong>;
+    if (/^_[^_\n]+_$/.test(p)) return <em key={i}>{formatar(meio)}</em>;
+    if (/^~[^~\n]+~$/.test(p)) return <s key={i}>{formatar(meio)}</s>;
+    return p;
+  });
+}
 
-  // Valores simulados para o Live Preview
-  const previewVars = {
-    nome: 'João Silva Bezerra',
-    data: new Date().toLocaleDateString('pt-BR'),
-    conteudo: 'saúde de minha mãe e harmonia no meu lar'
-  };
-
-  const handleOpenForm = (msg?: MensagemPadrao) => {
-    if (msg) {
-      setSelectedMsg(msg);
-      setFormTipo(msg.tipo);
-      setFormTitulo(msg.titulo);
-      setFormCorpo(msg.corpo);
-      setFormAtivo(msg.ativo);
-    } else {
-      setSelectedMsg(null);
-      setFormTipo('aniversario');
-      setFormTitulo('');
-      setFormCorpo('');
-      setFormAtivo(true);
-    }
-    setIsFormOpen(true);
-  };
-
-  const handleFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formTitulo.trim() || !formCorpo.trim()) return;
-
-    const payload = {
-      tipo: formTipo,
-      titulo: formTitulo,
-      corpo: formCorpo,
-      ativo: formAtivo
+// Reduz a foto para no máximo 1000 px antes de salvar
+function reduzir(file: File): Promise<string> {
+  return new Promise((ok, falha) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      ok(c.toDataURL('image/jpeg', 0.8));
     };
+    img.onerror = () => falha(new Error('Imagem inválida'));
+    img.src = URL.createObjectURL(file);
+  });
+}
 
-    if (selectedMsg) {
-      await onUpdateMensagem(selectedMsg.id, payload);
-    } else {
-      await onAddMensagem(payload);
+async function enviar(corpo: string, imagem?: string) {
+  const texto = exemplo(corpo).replace('João', '').replace(/ +([,!])/g, '$1');
+  const nav = navigator as any;
+  if (imagem) {
+    const blob = await (await fetch(imagem)).blob();
+    const arquivo = new File([blob], 'mensagem.jpg', { type: blob.type });
+    if (nav.canShare?.({ files: [arquivo] })) {
+      try { await nav.share({ files: [arquivo], text: texto }); } catch { /* cancelado */ }
+      return;
     }
-    setIsFormOpen(false);
+    alert('Este aparelho não compartilha a imagem. Só o texto será enviado.');
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
+}
+
+const VAZIO = { id: '', tipo: 'aniversario', titulo: '', corpo: '', imagem: '', ativo: true };
+
+export default function MensagensView({ mensagens, onAddMensagem, onUpdateMensagem, onDeleteMensagem }: MensagensViewProps) {
+  const [f, setF] = useState<any>(null);
+  const [filtro, setFiltro] = useState('');
+  const [galeria, setGaleria] = useState(false);
+  const [novoTipo, setNovoTipo] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const set = (k: string, v: any) => setF((a: any) => ({ ...a, [k]: v }));
+  const tipos = Array.from(new Set<string>([...Object.keys(PADRAO), ...mensagens.map(m => m.tipo as string)]));
+  const imagens = Array.from(new Set(mensagens.map(m => (m as any).imagem).filter(Boolean))) as string[];
+
+  const marcar = (sinal: string) => {
+    const el = area.current!;
+    const [i, j] = [el.selectionStart, el.selectionEnd];
+    set('corpo', f.corpo.slice(0, i) + sinal + f.corpo.slice(i, j) + sinal + f.corpo.slice(j));
+    setTimeout(() => { el.focus(); el.setSelectionRange(i + 1, j + 1); }, 0);
   };
 
-  // Compilador do Live Preview
-  const compilePreview = (corpo: string) => {
-    return corpo
-      .replace(/{{nome}}/g, previewVars.nome)
-      .replace(/{{data}}/g, previewVars.data)
-      .replace(/{{conteudo}}/g, previewVars.conteudo);
+  const salvar = async () => {
+    if (!f.titulo.trim() || !f.corpo.trim() || !f.tipo.trim()) return alert('Preencha tipo, título e mensagem.');
+    setSalvando(true);
+    const dados = { tipo: f.tipo.trim(), titulo: f.titulo, corpo: f.corpo, imagem: f.imagem || null, ativo: f.ativo };
+    if (f.id) await onUpdateMensagem(f.id, dados); else await onAddMensagem(dados);
+    setSalvando(false); setF(null);
   };
 
+  const abrir = (m: any) => { setNovoTipo(false); setF({ ...VAZIO, ...m }); };
+  const botao = 'px-3 py-2 rounded-lg border border-gray-200 text-xs font-semibold';
+  const campo = 'w-full border border-gray-200 rounded-lg p-2 text-sm';
+
+  if (f) return (
+    <div className="bg-white text-gray-800 rounded-2xl border border-gray-100 p-4 space-y-3">
+      <h2 className="font-bold">{f.id ? 'Editar mensagem' : 'Nova mensagem'}</h2>
+      {novoTipo
+        ? <input autoFocus className={campo} placeholder="Nome do novo tipo" value={f.tipo} onChange={e => set('tipo', e.target.value)} />
+        : <select className={campo} value={f.tipo} onChange={e => { if (e.target.value === '+') { setNovoTipo(true); set('tipo', ''); } else set('tipo', e.target.value); }}>
+            {tipos.map(t => <option key={t} value={t}>{rotulo(t)}</option>)}
+            <option value="+">+ Criar novo tipo</option>
+          </select>}
+      <input className={campo} placeholder="Título" value={f.titulo} onChange={e => set('titulo', e.target.value)} />
+      <div className="flex gap-2">
+        <button type="button" className={botao} onClick={() => marcar('*')}><b>Negrito</b></button>
+        <button type="button" className={botao} onClick={() => marcar('_')}><i>Itálico</i></button>
+        <button type="button" className={botao} onClick={() => marcar('~')}><s>Riscado</s></button>
+        <button type="button" className={botao} onClick={() => set('corpo', f.corpo + '{{nome}}')}>Nome</button>
+      </div>
+      <textarea ref={area} rows={7} className={campo} placeholder="Escreva a mensagem" value={f.corpo} onChange={e => set('corpo', e.target.value)} />
+      <label className="block text-xs font-semibold">Imagem (opcional)
+        <input type="file" accept="image/*" className="block w-full mt-1" onChange={async e => {
+          const file = e.target.files?.[0]; e.target.value = '';
+          if (file) try { set('imagem', await reduzir(file)); } catch (err: any) { alert(err.message); }
+        }} />
+      </label>
+      {imagens.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto">
+          {imagens.map((src, i) => <img key={i} src={src} alt="Imagem salva" onClick={() => set('imagem', src)} className={`h-14 w-14 object-cover rounded-lg border-2 ${f.imagem === src ? 'border-amber-500' : 'border-transparent'}`} />)}
+        </div>
+      )}
+      <div className="bg-[#DCF8C6] text-gray-800 rounded-xl p-3 text-sm">
+        {f.imagem && <img src={f.imagem} alt="" className="rounded-lg mb-2 max-h-64 mx-auto" />}
+        <p className="whitespace-pre-wrap">{formatar(exemplo(f.corpo)) }</p>
+      </div>
+      {f.imagem && <button type="button" className="text-xs text-red-600 underline" onClick={() => set('imagem', '')}>Tirar imagem</button>}
+      <label className="flex gap-2 text-sm"><input type="checkbox" checked={f.ativo} onChange={e => set('ativo', e.target.checked)} />Ativa</label>
+      <div className="flex gap-2">
+        <button className={`${botao} flex-1`} onClick={() => setF(null)}>Cancelar</button>
+        <button className="flex-1 bg-amber-600 text-white rounded-lg p-3 text-sm font-semibold" disabled={salvando} onClick={salvar}>{salvando ? 'Salvando...' : 'Salvar'}</button>
+      </div>
+    </div>
+  );
+
+  const lista = mensagens.filter(m => !filtro || (m.tipo as string) === filtro);
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in h-[calc(100vh-120px)] overflow-hidden font-sans">
-      
-      {/* Coluna da Esquerda: Lista de Templates */}
-      <div className="lg:col-span-1 bg-white border border-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-xs">
-        
-        {/* Cabeçalho */}
-        <div className="p-4 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
-          <h2 className="text-sm font-semibold text-gray-900 tracking-tight flex items-center gap-1.5">
-            <FileText className="w-4 h-4 text-yellow-500" /> Templates Padrão ({mensagens.length})
-          </h2>
-          <button
-            onClick={() => handleOpenForm()}
-            className="bg-yellow-500 hover:bg-yellow-600 text-white font-semibold text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all cursor-pointer shadow-sm"
-          >
-            <Plus className="w-3.5 h-3.5" /> Criar
-          </button>
-        </div>
-
-        {/* Lista de Templates */}
-        <div className="flex-1 overflow-y-auto divide-y divide-gray-50">
-          {mensagens.length === 0 ? (
-            <p className="p-8 text-center text-gray-400 text-xs">Nenhum template cadastrado.</p>
-          ) : (
-            mensagens.map(m => {
-              const badgeColor = m.tipo === 'aniversario' ? 'bg-red-50 text-red-700' :
-                                 m.tipo === 'oracao' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700';
-              
-              return (
-                <div
-                  key={m.id}
-                  onClick={() => handleOpenForm(m)}
-                  className={`p-4 text-left transition-all cursor-pointer flex items-center justify-between gap-3 hover:bg-gray-50 ${
-                    selectedMsg?.id === m.id && isFormOpen ? 'bg-yellow-50/30 border-r-4 border-yellow-500' : ''
-                  }`}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${badgeColor}`}>
-                      {m.tipo}
-                    </span>
-                    <h4 className="text-xs font-bold text-gray-800 truncate">{m.titulo}</h4>
-                    <p className="text-[10px] text-gray-400 line-clamp-1">{m.corpo}</p>
-                  </div>
-                  
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <span className={`w-1.5 h-1.5 rounded-full ${m.ativo ? 'bg-emerald-500' : 'bg-gray-300'}`} title={m.ativo ? 'Ativo' : 'Inativo'}></span>
-                    {m.id !== 'm1' && m.id !== 'm2' && m.id !== 'm3' && (
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          if (confirm('Excluir este template?')) {
-                            await onDeleteMensagem(m.id);
-                            setIsFormOpen(false);
-                          }
-                        }}
-                        className="text-gray-400 hover:text-rose-500 transition-colors p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+    <div className="bg-white text-gray-800 rounded-2xl border border-gray-100 p-4 space-y-3">
+      <div className="flex gap-2">
+        <button className="bg-amber-600 text-white rounded-lg px-3 py-2 text-xs font-semibold" onClick={() => abrir({})}>+ Nova mensagem</button>
+        <button className={botao} onClick={() => setGaleria(g => !g)}>{galeria ? 'Ver mensagens' : `Imagens salvas (${imagens.length})`}</button>
       </div>
-
-      {/* Painel do Formulário & Preview */}
-      <div className="lg:col-span-2 bg-white border border-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-xs relative">
-        {isFormOpen ? (
-          <div className="flex-1 flex flex-col md:flex-row h-full overflow-hidden divide-y md:divide-y-0 md:divide-x divide-gray-100">
-            
-            {/* Esquerda: Formulário de Edição */}
-            <form onSubmit={handleFormSubmit} className="flex-1 overflow-y-auto p-5 space-y-4 text-left">
-              <div className="flex items-center justify-between border-b border-gray-50 pb-3">
-                <h3 className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                  {selectedMsg ? 'Editar Template' : 'Criar Template'}
-                </h3>
-                <button type="button" onClick={() => setIsFormOpen(false)} className="text-gray-400 hover:text-gray-600">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Tipo */}
-              <div>
-                <label className="text-xs font-semibold text-gray-600 block mb-1">Tipo de Template *</label>
-                <select
-                  value={formTipo}
-                  onChange={(e: any) => setFormTipo(e.target.value)}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden"
-                >
-                  <option value="aniversario">Aniversário (Benfeitores)</option>
-                  <option value="oracao">Compromisso de Oração (Benfeitores)</option>
-                  <option value="mensal_membro">Mensal para Membros da Obra</option>
-                </select>
-              </div>
-
-              {/* Título */}
-              <div>
-                <label className="text-xs font-semibold text-gray-600 block mb-1">Nome/Título do Template *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Agradecimento de Aniversário"
-                  value={formTitulo}
-                  onChange={(e) => setFormTitulo(e.target.value)}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl py-2 px-3 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-yellow-500"
-                />
-              </div>
-
-              {/* Corpo */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-gray-600">Corpo do Texto (Suporta Variáveis) *</label>
-                  <span className="text-[10px] text-yellow-600 font-mono font-bold bg-yellow-50 px-1.5 py-0.5 rounded">Variáveis suportadas</span>
-                </div>
-                <textarea
-                  rows={8}
-                  required
-                  placeholder="Olá {{nome}}! Agradecemos sua doação de {{data}}..."
-                  value={formCorpo}
-                  onChange={(e) => setFormCorpo(e.target.value)}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-yellow-500 font-mono"
-                />
-                {/* Legenda de variáveis */}
-                <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-2.5 space-y-1">
-                  <p className="text-[10px] font-bold text-blue-800 flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5" /> Tags Úteis:
-                  </p>
-                  <div className="grid grid-cols-3 gap-1 text-[9px] text-blue-700 font-mono">
-                    <span><strong>{"{{nome}}"}</strong>: Nome do doador</span>
-                    <span><strong>{"{{data}}"}</strong>: Data corrente</span>
-                    <span><strong>{"{{conteudo}}"}</strong>: Pedido de Oração</span>
-                  </div>
+      {galeria ? (
+        <div className="grid grid-cols-2 gap-2">
+          {imagens.length === 0 && <p className="text-sm text-gray-500">Nenhuma imagem salva.</p>}
+          {imagens.map((src, i) => (
+            <div key={i} className="space-y-1">
+              <img src={src} alt="Imagem salva" className="w-full h-36 object-cover rounded-lg" />
+              <button className={`${botao} w-full`} onClick={() => abrir({ imagem: src })}>Usar em nova mensagem</button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          <select className={campo} value={filtro} onChange={e => setFiltro(e.target.value)}>
+            <option value="">Todos os tipos ({mensagens.length})</option>
+            {tipos.map(t => <option key={t} value={t}>{rotulo(t)}</option>)}
+          </select>
+          {lista.map(m => (
+            <div key={m.id} className="border-t border-gray-100 pt-3 flex gap-3">
+              {(m as any).imagem && <img src={(m as any).imagem} alt="" className="h-16 w-16 object-cover rounded-lg" />}
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] font-bold uppercase text-amber-600">{rotulo(m.tipo as string)}{!m.ativo && ' · inativa'}</p>
+                <p className="text-sm font-bold">{m.titulo}</p>
+                <p className="text-xs text-gray-500 line-clamp-2">{formatar(m.corpo)}</p>
+                <div className="flex gap-3 text-xs font-semibold mt-1">
+                  <button className="text-amber-700" onClick={() => abrir(m)}>Editar</button>
+                  <button className="text-green-700" onClick={() => enviar(m.corpo, (m as any).imagem)}>Enviar</button>
+                  <button className="text-red-600" onClick={() => { if (confirm('Excluir esta mensagem?')) onDeleteMensagem(m.id); }}>Excluir</button>
                 </div>
               </div>
-
-              {/* Ativo */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="formAtivo"
-                  checked={formAtivo}
-                  onChange={(e) => setFormAtivo(e.target.checked)}
-                  className="rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
-                />
-                <label htmlFor="formAtivo" className="text-xs font-semibold text-gray-700 select-none">Mensagem ativa para uso imediato</label>
-              </div>
-
-              {/* Botões */}
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsFormOpen(false)}
-                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs py-2 px-4 rounded-xl cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="bg-yellow-500 hover:bg-yellow-600 text-white font-semibold text-xs py-2 px-4 rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                >
-                  <Save className="w-4 h-4" /> Salvar Template
-                </button>
-              </div>
-            </form>
-
-            {/* Direita: Live Preview Dinâmico */}
-            <div className="flex-1 bg-gray-50/50 p-5 overflow-y-auto flex flex-col justify-between">
-              <div className="space-y-4">
-                <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5 border-b border-gray-100 pb-2">
-                  <Eye className="w-4 h-4" /> Visualização em Tempo Real (Live Preview)
-                </h4>
-
-                <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-2xs space-y-3 max-w-sm mx-auto text-left">
-                  {/* WhatsApp Header Mock */}
-                  <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
-                    <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
-                      S
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-bold text-gray-800">Benfeitor da Paz</p>
-                      <p className="text-[8px] text-gray-400">Online</p>
-                    </div>
-                  </div>
-
-                  {/* Message Bubble Mock */}
-                  <div className="bg-[#DCF8C6] border border-[#C5EB9E] text-gray-800 text-[11px] rounded-xl p-3 leading-relaxed relative font-sans">
-                    {formCorpo.trim() ? (
-                      <p className="whitespace-pre-wrap">{compilePreview(formCorpo)}</p>
-                    ) : (
-                      <p className="text-gray-400 italic">Escreva o corpo da mensagem para visualizar o preview dinâmico com variáveis substituídas...</p>
-                    )}
-                    <span className="text-[8px] text-gray-400 block text-right mt-1.5">09:50</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-yellow-50 border border-yellow-100 rounded-xl p-3 text-[10px] text-yellow-800 max-w-md mx-auto text-left space-y-1">
-                <p className="font-bold flex items-center gap-1"><Sparkles className="w-3.5 h-3.5" /> Como funciona?</p>
-                <p className="leading-relaxed">A IA do CRM substitui as chaves como <code>{"{{nome}}"}</code> pelo nome real do benfeitor antes de compor a caixa de texto final, evitando erros manuais ou esquecimento de personalização.</p>
-              </div>
             </div>
-
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 space-y-4 text-center">
-            <div className="w-16 h-16 rounded-full bg-yellow-50 flex items-center justify-center text-yellow-500">
-              <FileText className="w-8 h-8" />
-            </div>
-            <div className="max-w-sm space-y-1.5">
-              <h3 className="text-sm font-bold text-gray-800">Editor de Mensagens Padrão</h3>
-              <p className="text-xs text-gray-500">Selecione um template padrão na lista à esquerda ou clique em "Criar" para criar novos modelos. O editor possui ferramentas de preview interativas que mostram o preenchimento de variáveis em tempo real.</p>
-            </div>
-          </div>
-        )}
-      </div>
-
+          ))}
+        </>
+      )}
     </div>
   );
 }
