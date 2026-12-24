@@ -15,18 +15,28 @@ import Logo from './components/Logo.js';
 // inicial. BenfeitoresView e MembrosView, por exemplo, arrastam a biblioteca "xlsx"
 // (exportação para Excel), que sozinha é pesada — antes ela baixava mesmo que o
 // usuário só quisesse ver o Dashboard.
-const DashboardView = React.lazy(() => import('./components/DashboardView.js'));
-const BenfeitoresView = React.lazy(() => import('./components/BenfeitoresView.js'));
-const NotificacoesView = React.lazy(() => import('./components/NotificacoesView.js'));
-const MensagensView = React.lazy(() => import('./components/MensagensView.js'));
-const MembrosView = React.lazy(() => import('./components/MembrosView.js'));
-const WopDiffPanel = React.lazy(() => import('./components/WopDiffPanel.js'));
-const PoSyncPanel = React.lazy(() => import('./components/PoSyncPanel.js'));
-const AdminView = React.lazy(() => import('./components/AdminView.js'));
-import { Relatorios } from './components/Relatorios.js';
-const BenfeitoriasLista = React.lazy(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
-const LancamentosTab = React.lazy(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
-const ProvidenciaSyncView = React.lazy(() => import('./components/ProvidenciaSyncView.js'));
+const carregadores: (() => Promise<any>)[] = [];
+function tela<T extends React.ComponentType<any>>(carregar: () => Promise<{ default: T }>) {
+  carregadores.push(carregar);
+  return React.lazy(() => carregar().catch((e) => {
+    if (sessionStorage.getItem('recarregou-tela')) throw e;
+    sessionStorage.setItem('recarregou-tela', '1');
+    window.location.reload();
+    return new Promise<{ default: T }>(() => {});
+  }));
+}
+const Relatorios = tela(() => import('./components/Relatorios.js').then(m => ({ default: m.Relatorios })));
+const DashboardView = tela(() => import('./components/DashboardView.js'));
+const BenfeitoresView = tela(() => import('./components/BenfeitoresView.js'));
+const NotificacoesView = tela(() => import('./components/NotificacoesView.js'));
+const MensagensView = tela(() => import('./components/MensagensView.js'));
+const MembrosView = tela(() => import('./components/MembrosView.js'));
+const WopDiffPanel = tela(() => import('./components/WopDiffPanel.js'));
+const PoSyncPanel = tela(() => import('./components/PoSyncPanel.js'));
+const AdminView = tela(() => import('./components/AdminView.js'));
+const BenfeitoriasLista = tela(() => import('./components/LancamentosView.js').then(m => ({ default: m.BenfeitoriasLista })));
+const LancamentosTab = tela(() => import('./components/ProvidenciaSyncView.js').then(m => ({ default: m.LancamentosTab })));
+const ProvidenciaSyncView = tela(() => import('./components/ProvidenciaSyncView.js'));
 
 import { supabase } from './lib/supabaseClient.js';
 
@@ -392,6 +402,15 @@ export default function App() {
       setShowPwaInfo(true);
     }
   };
+
+  // Baixa as outras telas em segundo plano, para trocar de aba sem esperar
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const t = setTimeout(async () => {
+      for (const carregar of carregadores) await carregar().catch(() => {});
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [isAuthenticated]);
 
   // Carregar todos os dados ao iniciar (ou ao trocar de missão).
   // ANTES: 9 chamadas HTTP separadas (uma por tabela), cada uma reautenticando o
