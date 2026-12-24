@@ -873,8 +873,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           tipo: body.tipo,
           titulo: body.titulo,
           corpo: body.corpo,
+          imagem: body.imagem,
           ativo: body.ativo ?? true
-        });
+        } as any);
         return new Response(JSON.stringify(newM), { status: 201, headers });
       }
 
@@ -884,8 +885,9 @@ export async function onRequest(context: { request: Request; env: Env; params: {
           tipo: body.tipo,
           titulo: body.titulo,
           corpo: body.corpo,
+          imagem: body.imagem,
           ativo: body.ativo
-        });
+        } as any);
         return new Response(JSON.stringify(updated), { headers });
       }
 
