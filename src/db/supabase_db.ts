@@ -681,6 +681,7 @@ export class SupabaseDB {
       tipo: m.tipo,
       titulo: m.titulo,
       corpo: m.corpo,
+      imagem: (m as any).imagem || null,
       ativo: m.ativo ?? true
     }]).select().single();
 
@@ -872,7 +873,9 @@ export class SupabaseDB {
   // Retorna um mapa nome (lowercase/trim) -> id, para a etapa de membros resolver grupo_id.
   public async upsertGruposBatch(missaoId: string, grupos: Omit<Grupo, 'id' | 'missao_id' | 'criado_em'>[]): Promise<Map<string, string>> {
     const missao = toUuid(missaoId);
-    const existentes = await this.fetchAllRows('grupos', 'id, nome', missao);
+    const existentes = await this.fetchAllRows('grupos', 'id, nome, ano', missao);
+    // Há um grupo por ano: em nomes repetidos, vale o mais recente
+    existentes.sort((a: any, b: any) => a.ano - b.ano);
 
     const porNome = new Map<string, string>();
     existentes.forEach((g: any) => porNome.set(g.nome.trim().toLowerCase(), g.id));
